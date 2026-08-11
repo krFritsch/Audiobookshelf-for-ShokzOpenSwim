@@ -1,4 +1,8 @@
-"""Persistent settings and application directories."""
+"""Persistent settings and application directories.
+
+The settings file holds access credentials, so it is created private to the
+current user (0600) instead of with the default umask.
+"""
 
 from __future__ import annotations
 
@@ -26,16 +30,23 @@ def _local_root() -> Path:
     return Path(base)
 
 
-def config_dir() -> Path:
-    path = _roaming_root() / APP_DIR_NAME
+def _private_dir(path: Path) -> Path:
+    """Create a directory that only the current user can enter."""
     path.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(path, 0o700)
+    except OSError:
+        # Windows ignores POSIX modes; %APPDATA% is already user-scoped there.
+        pass
     return path
+
+
+def config_dir() -> Path:
+    return _private_dir(_roaming_root() / APP_DIR_NAME)
 
 
 def cache_dir() -> Path:
-    path = _local_root() / APP_DIR_NAME / "cache"
-    path.mkdir(parents=True, exist_ok=True)
-    return path
+    return _private_dir(_local_root() / APP_DIR_NAME / "cache")
 
 
 def tools_dir() -> Path:
@@ -51,11 +62,30 @@ def default_output_dir() -> str:
 CONFIG_FILE = "settings.json"
 
 
+def write_private(path: Path, text: str) -> None:
+    """Write a file that only the current user can read."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    try:
+        os.chmod(path, 0o600)  # in case the file already existed with wider rights
+    except OSError:
+        pass
+
+
 @dataclass
 class Config:
     server_url: str = ""
     username: str = ""
+    # Credentials. `api_key` is a long-lived key created in Audiobookshelf;
+    # `token`/`refresh_token` come from a username+password login.
+    api_key: str = ""
     token: str = ""
+    refresh_token: str = ""
+    # Path to a CA bundle for servers with a private/self-signed certificate.
+    ca_bundle: str = ""
+    # Set once the user has accepted sending credentials over plain HTTP.
+    allow_plaintext_http: bool = False
     output_dir: str = ""
     hours: float = 2.0
     bitrate: int = 64
@@ -86,6 +116,11 @@ class Config:
     def save(self) -> None:
         path = config_dir() / CONFIG_FILE
         try:
-            path.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
+            write_private(path, json.dumps(asdict(self), indent=2))
         except OSError:
             pass
+
+    def forget_credentials(self) -> None:
+        self.api_key = ""
+        self.token = ""
+        self.refresh_token = ""

@@ -44,9 +44,8 @@ installation.
 
 ## Using it
 
-1. **Connect** — enter your server address (e.g. `http://nas.local:13378`), your
-   username and password, then press *Connect*. The access token is stored in
-   `%APPDATA%\AbsShokz\settings.json`, so the password is only needed once.
+1. **Connect** — enter your server address (e.g. `abs.example.com`, or
+   `nas.local:13378`) and sign in. See [Signing in](#signing-in) below.
 2. **Pick the book** — the list shows the books you have in progress. The search
    box finds any other book in your libraries.
 3. **Check the plan** — the right-hand panel lists exactly which chapters will be
@@ -55,6 +54,33 @@ installation.
 4. **Choose the output folder** — point it straight at the Shokz drive (e.g.
    `E:\`) or at a folder on your PC.
 5. **Download & convert** — the log shows every file as it is written.
+
+## Signing in
+
+Two options, selectable with *Sign in with*:
+
+* **API key** (recommended). In Audiobookshelf go to *Settings → Users → API
+  Keys*, create a key, and paste it in. Nothing else is stored, the key can be
+  revoked from the server at any time, and it does not expire on its own.
+* **Password.** Your password is used once to sign in and is never written to
+  disk. Audiobookshelf 2.26+ hands out a short-lived access token plus a refresh
+  token; the app renews the access token in the background, so you stay signed
+  in between sessions without re-entering anything.
+
+*Tools → Sign out* deletes the stored key and tokens from this computer.
+
+### About the connection
+
+* An address without a scheme is treated as **`https://`**. There is no
+  automatic fallback to plain HTTP — that is how passwords end up on the wire in
+  the clear.
+* If you deliberately type `http://`, the app warns you once before sending
+  anything and shows *unencrypted HTTP* in the status bar while connected.
+* TLS certificates are always verified. For a server with a private or
+  self-signed certificate use *Tools → Server certificate…* and select its CA
+  file, rather than turning verification off.
+* Credentials are only ever sent in the `Authorization` header, never in the
+  URL, so they cannot show up in server or proxy access logs.
 
 ### Options
 
@@ -87,12 +113,14 @@ If a book has no chapters at all, the app falls back to:
 
 | Path | Contents |
 | --- | --- |
-| `%APPDATA%\AbsShokz\settings.json` | Server, username, access token, options |
+| `%APPDATA%\AbsShokz\settings.json` | Server, username, API key or tokens, options |
 | `%LOCALAPPDATA%\AbsShokz\cache` | Downloaded source files (*Tools → Clear download cache*) |
 | `%LOCALAPPDATA%\AbsShokz\tools` | ffmpeg, if downloaded by the app |
 
-The access token is stored in plain text in your user profile — the same as most
-desktop clients. Use *Tools* → delete `settings.json` if you want it gone.
+Credentials are stored unencrypted in your user profile, like most desktop
+clients, but the file is created readable by your account only (`0600`, and
+`0700` on the folder). On Windows it additionally sits inside `%APPDATA%`, which
+is already restricted to your user. Use *Tools → Sign out* to remove it.
 
 ## Running the tests
 
@@ -112,3 +140,16 @@ automatically when ffmpeg is not installed.
 | `abs_shokz/ffmpeg_tools.py` | Finds/installs ffmpeg, cuts and encodes the mp3s |
 | `abs_shokz/pipeline.py` | Download + convert job with progress reporting |
 | `abs_shokz/gui.py` | Tkinter window |
+
+## License
+
+MIT — see [`LICENSE`](LICENSE). Do what you like with it.
+
+ffmpeg is **not** bundled with this project; it is started as a separate
+program. If you build a release that includes `ffmpeg.exe`, note that the common
+Windows builds are GPL-3.0 and that redistributing them carries obligations —
+see [`NOTICE.md`](NOTICE.md) for the details, the licenses of the Python
+dependencies, and the trademark notice.
+
+Not affiliated with, endorsed by, or sponsored by Shokz or the Audiobookshelf
+project.

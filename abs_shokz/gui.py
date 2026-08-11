@@ -15,7 +15,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from . import APP_NAME, __version__
-from .absclient import AbsClient, AbsError
+from .absclient import AbsClient, AbsError, AuthError, is_plaintext, normalize_url
 from .config import Config
 from .ffmpeg_tools import FfmpegError, download_ffmpeg, find_ffmpeg
 from .pipeline import Cancelled, Reporter, clear_cache, run_job
@@ -53,7 +53,7 @@ class App(ttk.Frame):
         self.after(100, self._drain_events)
         self.master.protocol("WM_DELETE_WINDOW", self._on_close)
 
-        if self.cfg.server_url and self.cfg.token:
+        if self.cfg.server_url and (self.cfg.api_key or self.cfg.token):
             self.after(200, lambda: self.on_connect(use_saved_token=True))
 
     # ------------------------------------------------------------- widgets
@@ -62,6 +62,8 @@ class App(ttk.Frame):
         self.var_server = tk.StringVar(value=self.cfg.server_url)
         self.var_user = tk.StringVar(value=self.cfg.username)
         self.var_password = tk.StringVar()
+        self.var_apikey = tk.StringVar(value=self.cfg.api_key)
+        self.var_authmode = tk.StringVar(value="API key" if self.cfg.api_key else "Password")
         self.var_search = tk.StringVar()
         self.var_hours = tk.StringVar(value=str(self.cfg.hours))
         self.var_bitrate = tk.StringVar(value=str(self.cfg.bitrate))
@@ -77,6 +79,9 @@ class App(ttk.Frame):
     def _build_menu(self) -> None:
         menubar = tk.Menu(self.master)
         tools = tk.Menu(menubar, tearoff=0)
+        tools.add_command(label="Sign out (forget saved credentials)", command=self.on_sign_out)
+        tools.add_command(label="Server certificate...", command=self.on_set_ca_bundle)
+        tools.add_separator()
         tools.add_command(label="Locate ffmpeg...", command=self.on_locate_ffmpeg)
         tools.add_command(label="Download ffmpeg (Windows)", command=self.on_download_ffmpeg)
         tools.add_separator()
@@ -95,20 +100,47 @@ class App(ttk.Frame):
         # --- connection row -------------------------------------------------
         conn = ttk.LabelFrame(self, text="Audiobookshelf server", padding=PAD)
         conn.grid(row=0, column=0, sticky="ew")
-        conn.columnconfigure(1, weight=3)
+        # Let the credential fields take the slack, not the mode selector.
         conn.columnconfigure(3, weight=1)
-        conn.columnconfigure(5, weight=1)
 
-        ttk.Label(conn, text="Server").grid(row=0, column=0, padx=(0, 4))
-        ttk.Entry(conn, textvariable=self.var_server).grid(row=0, column=1, sticky="ew")
-        ttk.Label(conn, text="User").grid(row=0, column=2, padx=(PAD, 4))
-        ttk.Entry(conn, textvariable=self.var_user, width=16).grid(row=0, column=3, sticky="ew")
-        ttk.Label(conn, text="Password").grid(row=0, column=4, padx=(PAD, 4))
-        entry = ttk.Entry(conn, textvariable=self.var_password, show="*", width=16)
-        entry.grid(row=0, column=5, sticky="ew")
-        entry.bind("<Return>", lambda _e: self.on_connect())
+        ttk.Label(conn, text="Server").grid(row=0, column=0, padx=(0, 4), sticky="w")
+        server_entry = ttk.Entry(conn, textvariable=self.var_server)
+        server_entry.grid(row=0, column=1, columnspan=3, sticky="ew")
+        server_entry.bind("<Return>", lambda _e: self.on_connect())
         self.btn_connect = ttk.Button(conn, text="Connect", command=self.on_connect)
-        self.btn_connect.grid(row=0, column=6, padx=(PAD, 0))
+        self.btn_connect.grid(row=0, column=4, rowspan=2, padx=(PAD, 0), sticky="ns")
+
+        ttk.Label(conn, text="Sign in with").grid(row=1, column=0, padx=(0, 4), pady=(4, 0), sticky="w")
+        mode = ttk.Combobox(
+            conn,
+            textvariable=self.var_authmode,
+            values=("Password", "API key"),
+            width=10,
+            state="readonly",
+        )
+        mode.grid(row=1, column=1, pady=(4, 0), sticky="w")
+        mode.bind("<<ComboboxSelected>>", lambda _e: self._update_auth_mode())
+
+        # Password mode: user + password. API-key mode: a single key field.
+        self.frame_password = ttk.Frame(conn)
+        self.frame_password.grid(row=1, column=2, columnspan=2, pady=(4, 0), sticky="ew")
+        ttk.Label(self.frame_password, text="User").grid(row=0, column=0, padx=(PAD, 4))
+        ttk.Entry(self.frame_password, textvariable=self.var_user, width=16).grid(row=0, column=1)
+        ttk.Label(self.frame_password, text="Password").grid(row=0, column=2, padx=(PAD, 4))
+        password_entry = ttk.Entry(
+            self.frame_password, textvariable=self.var_password, show="*", width=18
+        )
+        password_entry.grid(row=0, column=3)
+        password_entry.bind("<Return>", lambda _e: self.on_connect())
+
+        self.frame_apikey = ttk.Frame(conn)
+        self.frame_apikey.grid(row=1, column=2, columnspan=2, pady=(4, 0), sticky="ew")
+        self.frame_apikey.columnconfigure(1, weight=1)
+        ttk.Label(self.frame_apikey, text="API key").grid(row=0, column=0, padx=(PAD, 4))
+        apikey_entry = ttk.Entry(self.frame_apikey, textvariable=self.var_apikey, show="*")
+        apikey_entry.grid(row=0, column=1, sticky="ew")
+        apikey_entry.bind("<Return>", lambda _e: self.on_connect())
+        self._update_auth_mode()
 
         # --- middle: books | plan -------------------------------------------
         middle = ttk.Frame(self)
@@ -371,32 +403,120 @@ class App(ttk.Frame):
     # -------------------------------------------------------------- actions
 
     def on_connect(self, use_saved_token: bool = False) -> None:
-        server = self.var_server.get().strip()
-        username = self.var_user.get().strip()
-        password = self.var_password.get()
-        if not server:
+        raw_server = self.var_server.get().strip()
+        if not raw_server:
             messagebox.showwarning(APP_NAME, "Please enter the server address.")
             return
+        try:
+            server = normalize_url(raw_server)
+        except AbsError as exc:
+            messagebox.showwarning(APP_NAME, str(exc))
+            return
+        # Show what we will actually talk to (a bare host becomes https://).
+        self.var_server.set(server)
+
+        api_mode = self.var_authmode.get() == "API key"
+        api_key = self.var_apikey.get().strip() if api_mode else ""
+        username = self.var_user.get().strip()
+        password = "" if api_mode else self.var_password.get()
+
+        if not self._confirm_plaintext(server, sending_secret=bool(password or api_key)):
+            return
+
+        saved_token = "" if password else self.cfg.token
+        saved_refresh = "" if password else self.cfg.refresh_token
+        if api_mode and not api_key:
+            api_key = self.cfg.api_key
+        ca_bundle = self.cfg.ca_bundle
 
         def job() -> None:
-            client = AbsClient(server, token="" if password else self.cfg.token)
+            client = AbsClient(
+                server,
+                token=saved_token,
+                refresh_token=saved_refresh,
+                api_key=api_key,
+                ca_bundle=ca_bundle,
+                on_tokens=self._store_tokens,
+            )
             if password:
-                self._post("status", "Logging in...")
+                self._post("status", "Signing in...")
                 client.login(username, password)
-            elif not client.token:
-                raise AbsError("Enter your password to log in.")
+            elif not client.has_credentials:
+                raise AuthError(
+                    "Enter your password, or paste an API key from "
+                    "Audiobookshelf (Settings > Users > API Keys)."
+                )
             user = client.me()
             self.client = client
             self.cfg.server_url = client.base_url
             self.cfg.username = username or (user.get("username") or "")
+            self.cfg.api_key = client.api_key
             self.cfg.token = client.token
+            self.cfg.refresh_token = client.refresh_token
             self.cfg.save()
-            self._post("status", "Connected as {}.".format(user.get("username") or username))
+            warning = "  (WARNING: unencrypted HTTP)" if client.uses_plaintext else ""
+            self._post(
+                "status",
+                "Connected as {}.{}".format(user.get("username") or username, warning),
+            )
             self._post("log", f"Connected to {client.base_url}")
             self._post("books", client.items_in_progress())
-            self._post("status", "Select the book you are listening to.")
+            self._post("status", "Select the book you are listening to." + warning)
 
         self._run_async(job)
+
+    def _confirm_plaintext(self, server: str, sending_secret: bool) -> bool:
+        """Never send credentials over plain HTTP without an explicit yes."""
+        if not is_plaintext(server) or not sending_secret:
+            return True
+        if self.cfg.allow_plaintext_http:
+            return True
+        proceed = messagebox.askokcancel(
+            APP_NAME,
+            f"{server} is an unencrypted connection.\n\n"
+            "Your password or API key would be sent over the network in plain "
+            "text, where anyone on the same network can read it.\n\n"
+            "Use https:// instead if your server supports it.\n\n"
+            "Continue anyway?",
+            icon="warning",
+            default="cancel",
+        )
+        if proceed:
+            self.cfg.allow_plaintext_http = True
+            self.cfg.save()
+        return proceed
+
+    def _store_tokens(self, token: str, refresh_token: str) -> None:
+        """Persist rotated tokens (called from the worker thread)."""
+        self.cfg.token = token
+        self.cfg.refresh_token = refresh_token
+        self.cfg.save()
+
+    def on_sign_out(self) -> None:
+        if not messagebox.askyesno(
+            APP_NAME, "Forget the saved API key and tokens on this computer?"
+        ):
+            return
+        self.cfg.forget_credentials()
+        self.cfg.save()
+        self.client = None
+        self.var_apikey.set("")
+        self.var_password.set("")
+        self._ev_books([])
+        self._ev_plan(None)
+        self._ev_status("Signed out.")
+
+    def on_set_ca_bundle(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Select the CA certificate of your server",
+            filetypes=[("Certificates", "*.pem *.crt *.cer"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        self.cfg.ca_bundle = path
+        self.cfg.save()
+        self._ev_log(f"Server certificate: {path}")
+        self._ev_status("Certificate set - press Connect again.")
 
     def on_load_in_progress(self) -> None:
         if not self._require_client():
@@ -570,6 +690,15 @@ class App(ttk.Frame):
         )
 
     # -------------------------------------------------------------- helpers
+
+    def _update_auth_mode(self) -> None:
+        """Show either the user+password fields or the API-key field."""
+        if self.var_authmode.get() == "API key":
+            self.frame_password.grid_remove()
+            self.frame_apikey.grid()
+        else:
+            self.frame_apikey.grid_remove()
+            self.frame_password.grid()
 
     def _target_seconds(self) -> float:
         try:
