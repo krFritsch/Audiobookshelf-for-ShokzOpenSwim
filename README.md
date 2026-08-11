@@ -46,6 +46,11 @@ You also need **ffmpeg**. If it is not on your PATH, the app can fetch it for
 you: *Tools → Download ffmpeg (Windows)*. It is stored in
 `%LOCALAPPDATA%\AbsShokz\tools` and used automatically from then on.
 
+The download is checked against the SHA-256 digest published for it before
+anything is unpacked, and only `ffmpeg.exe` and `ffprobe.exe` are taken out of
+the archive. If the checksum cannot be fetched or does not match, nothing is
+installed - see [`NOTICE.md`](NOTICE.md) for what that check is and is not worth.
+
 ### Optional: build a standalone .exe
 
 ```

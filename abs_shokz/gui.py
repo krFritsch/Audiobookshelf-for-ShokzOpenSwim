@@ -802,12 +802,15 @@ class App(ctk.CTkFrame):
 
     def on_download_ffmpeg(self) -> None:
         def job() -> None:
-            self._post("status", "Downloading ffmpeg...")
+            self._post("status", "Fetching the publisher's checksum...")
 
             def on_progress(done: int, total: int) -> None:
                 self._post("progress", done / total if total else 0.0)
+                self._post("status", "Downloading ffmpeg...")
 
-            path = download_ffmpeg(on_progress, self.cancel)
+            path = download_ffmpeg(
+                on_progress, self.cancel, on_log=lambda text: self._post("log", text)
+            )
             self.cfg.ffmpeg_path = str(path)
             self.cfg.save()
             self._post("log", f"ffmpeg installed: {path}")
