@@ -1,0 +1,126 @@
+name: Release
+
+# PyInstaller cannot cross-compile, so the Windows executable is built on a
+# real Windows runner. Push a tag like v1.1.0 to cut a release; run manually
+# (workflow_dispatch) to just get an .exe artifact without publishing.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-executable:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Run the test suite
+        run: python -m unittest discover -s tests -v
+
+      - name: Build the executable
+        # --collect-all customtkinter is required: its theme JSON and assets
+        # are data files PyInstaller does not discover on its own.
+        run: >
+          pyinstaller --noconfirm --clean
+          --name AudiobookshelfShokz
+          --onefile
+          --windowed
+          --collect-all customtkinter
+          --hidden-import requests
+          --hidden-import darkdetect
+          main.py
+
+      - name: Verify the executable and checksum it
+        shell: pwsh
+        run: |
+          $exe = "dist/AudiobookshelfShokz.exe"
+          if (-not (Test-Path $exe)) { throw "PyInstaller produced no executable" }
+          $size = (Get-Item $exe).Length
+          Write-Host ("Built {0} ({1} MB)" -f $exe, [math]::Round($size / 1MB, 1))
+          if ($size -lt 8MB) { throw "Executable is far too small - the bundle is probably incomplete" }
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  AudiobookshelfShokz.exe" | Out-File -Encoding ascii "$exe.sha256"
+          Write-Host "SHA256: $hash"
+
+      - name: Smoke-test that the bundle starts
+        shell: pwsh
+        # A GUI app cannot be clicked through here, but starting it proves the
+        # PyInstaller bundle unpacks and imports customtkinter, tkinter and
+        # requests. It is killed after a few seconds; only a crash fails this.
+        run: |
+          $p = Start-Process -FilePath "dist/AudiobookshelfShokz.exe" -PassThru
+          Start-Sleep -Seconds 20
+          if ($p.HasExited) {
+            throw "The executable exited on its own with code $($p.ExitCode) - the bundle is broken"
+          }
+          Write-Host "Still running after 20s - the bundle loads correctly."
+          Stop-Process -Id $p.Id -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AudiobookshelfShokz-windows
+          path: |
+            dist/AudiobookshelfShokz.exe
+            dist/AudiobookshelfShokz.exe.sha256
+          if-no-files-found: error
+
+      - name: Write the release notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        # Built as a string array on purpose: inside a PowerShell here-string a
+        # backtick is an escape character, which mangles Markdown code fences.
+        run: |
+          $hash = (Get-Content "dist/AudiobookshelfShokz.exe.sha256").Split(" ")[0]
+          $notes = @(
+            "Download **AudiobookshelfShokz.exe** below and run it - no Python installation needed.",
+            "",
+            "It takes the audiobook you are currently listening to on Audiobookshelf, grabs the",
+            "chapter you stopped at plus the following ones, and writes them out as one mp3 per",
+            "chapter for the Shokz OpenSwim.",
+            "",
+            "### First run",
+            "",
+            "1. Enter your server address and sign in. An API key from *Settings -> Users -> API Keys* is recommended.",
+            "2. Pick your book - the current chapter comes from your listening progress on the server.",
+            "3. Choose how much playback time you want and press **Download & convert**.",
+            "",
+            "**ffmpeg is required** for the conversion and is deliberately not bundled here.",
+            "If you do not have it, use *Tools -> Download ffmpeg (Windows)* inside the app.",
+            "See NOTICE.md for the licensing reason.",
+            "",
+            "### Verify your download",
+            "",
+            "    SHA256: $hash",
+            "",
+            "This build is not code-signed, so Windows SmartScreen may warn about an unknown",
+            "publisher. Choose *More info -> Run anyway*, or verify the checksum above first."
+          )
+          $notes | Out-File -Encoding utf8 release-notes.md
+          Get-Content release-notes.md
+
+      - name: Publish the GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$env:GITHUB_REF_NAME" `
+            "dist/AudiobookshelfShokz.exe" `
+            "dist/AudiobookshelfShokz.exe.sha256" `
+            --title "Audiobookshelf for Shokz OpenSwim $env:GITHUB_REF_NAME" `
+            --notes-file release-notes.md

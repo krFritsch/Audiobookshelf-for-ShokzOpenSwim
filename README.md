@@ -19,7 +19,18 @@ Shokz OpenSwim.
 
 <sub>Light theme: [docs/screenshot-light.png](docs/screenshot-light.png)</sub>
 
-## Install
+## Download
+
+Grab **AudiobookshelfShokz.exe** from the
+[latest release](../../releases/latest) and run it - no Python needed. Each
+release is built on a Windows runner by
+[the release workflow](.github/workflows/release.yml) and ships a SHA256
+checksum next to the executable.
+
+The build is not code-signed, so Windows SmartScreen may warn about an unknown
+publisher; choose *More info -> Run anyway*, or check the checksum first.
+
+## Install from source
 
 1. Install [Python 3.9+](https://www.python.org/downloads/windows/) (tick
    *Add python.exe to PATH* in the installer).
