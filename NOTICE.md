@@ -28,6 +28,9 @@ expired in 2017, so no patent licence is required for encoding.
 
 | Component | License |
 | --- | --- |
+| [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter) | MIT |
+| [darkdetect](https://github.com/albertosottile/darkdetect) | BSD-3-Clause |
+| [packaging](https://github.com/pypa/packaging) | Apache-2.0 / BSD-2-Clause |
 | [requests](https://github.com/psf/requests) | Apache-2.0 |
 | [urllib3](https://github.com/urllib3/urllib3) | MIT |
 | [certifi](https://github.com/certifi/python-certifi) | MPL-2.0 |

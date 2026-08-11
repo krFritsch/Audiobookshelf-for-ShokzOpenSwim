@@ -8,11 +8,15 @@ if errorlevel 1 (
     exit /b 1
 )
 
+REM --collect-all customtkinter is required: it ships theme JSON and assets
+REM that PyInstaller does not pick up automatically.
 pyinstaller --noconfirm --clean ^
     --name AudiobookshelfShokz ^
     --onefile ^
     --windowed ^
+    --collect-all customtkinter ^
     --hidden-import requests ^
+    --hidden-import darkdetect ^
     main.py
 
 if errorlevel 1 (

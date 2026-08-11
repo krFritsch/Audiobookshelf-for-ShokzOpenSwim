@@ -13,8 +13,11 @@ Shokz OpenSwim.
 * Files are named `001 - Chapter title.mp3`, so the player keeps them in order.
 * Downloaded source files are cached, so preparing the next 2 hours of the same
   book costs no extra download.
+* Dark and light theme, following your Windows setting by default.
 
 ![screenshot](docs/screenshot.png)
+
+<sub>Light theme: [docs/screenshot-light.png](docs/screenshot-light.png)</sub>
 
 ## Install
 
@@ -92,6 +95,7 @@ Two options, selectable with *Sign in with*:
 | Start at current position | Cuts the *first* chapter at your exact progress instead of starting it from the beginning. |
 | Sub-folder per book | Writes into `<output>\<Book title>\` instead of directly into the output folder. |
 | Delete old mp3s first | Removes the `.mp3` files already in the target folder before writing (asks first). Handy for wiping last week's session off the player. |
+| Appearance | *System* follows your Windows light/dark setting; *Light* and *Dark* force one. |
 
 ### Tips for the OpenSwim
 
@@ -139,7 +143,8 @@ automatically when ffmpeg is not installed.
 | `abs_shokz/planning.py` | Picks the chapters and maps them onto source-file time ranges |
 | `abs_shokz/ffmpeg_tools.py` | Finds/installs ffmpeg, cuts and encodes the mp3s |
 | `abs_shokz/pipeline.py` | Download + convert job with progress reporting |
-| `abs_shokz/gui.py` | Tkinter window |
+| `abs_shokz/gui.py` | CustomTkinter window |
+| `abs_shokz/widgets.py` | List, table, card and dialog widgets CustomTkinter lacks |
 
 ## License
 

@@ -86,6 +86,8 @@ class Config:
     ca_bundle: str = ""
     # Set once the user has accepted sending credentials over plain HTTP.
     allow_plaintext_http: bool = False
+    # "System", "Light" or "Dark".
+    appearance: str = "System"
     output_dir: str = ""
     hours: float = 2.0
     bitrate: int = 64

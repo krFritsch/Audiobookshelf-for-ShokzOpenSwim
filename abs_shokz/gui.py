@@ -1,4 +1,4 @@
-"""Minimal Tkinter front end."""
+"""CustomTkinter front end."""
 
 from __future__ import annotations
 
@@ -12,7 +12,15 @@ from pathlib import Path
 from typing import Callable, List, Optional
 
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog
+
+try:
+    import customtkinter as ctk
+except ImportError as exc:  # pragma: no cover - dependency check
+    raise SystemExit(
+        "CustomTkinter is missing. Install the dependencies with:\n"
+        "    pip install -r requirements.txt"
+    ) from exc
 
 from . import APP_NAME, __version__
 from .absclient import AbsClient, AbsError, AuthError, is_plaintext, normalize_url
@@ -20,21 +28,35 @@ from .config import Config
 from .ffmpeg_tools import FfmpegError, download_ffmpeg, find_ffmpeg
 from .pipeline import Cancelled, Reporter, clear_cache, run_job
 from .planning import Plan, build_plan, format_duration, format_size, sanitize
+from .widgets import (
+    HAIRLINE,
+    MUTED,
+    ROW_HOVER,
+    Card,
+    ChapterTable,
+    SelectableList,
+    ask_yes_no,
+    show_message,
+)
 
-PAD = 6
+PAD = 12
+SIDEBAR_WIDTH = 260
+WARNING_COLOR = ("#b7791f", "#f0b429")
 
 
-class App(ttk.Frame):
-    def __init__(self, master: tk.Tk):
-        super().__init__(master, padding=PAD)
+class App(ctk.CTkFrame):
+    def __init__(self, master: ctk.CTk):
+        super().__init__(master, fg_color="transparent")
+        self.cfg = Config.load()
+        ctk.set_appearance_mode(self.cfg.appearance or "System")
+
         self.master.title(f"{APP_NAME} {__version__}")
-        self.master.minsize(820, 600)
-        self.master.geometry("940x680")
+        self.master.minsize(940, 660)
+        self.master.geometry("1120x740")
         self.grid(row=0, column=0, sticky="nsew")
         master.rowconfigure(0, weight=1)
         master.columnconfigure(0, weight=1)
 
-        self.cfg = Config.load()
         self.client: Optional[AbsClient] = None
         self.books: List[dict] = []
         self.item: Optional[dict] = None
@@ -47,14 +69,13 @@ class App(ttk.Frame):
         self.worker: Optional[threading.Thread] = None
 
         self._build_vars()
-        self._build_menu()
-        self._build_widgets()
+        self._build_layout()
         self._detect_ffmpeg()
         self.after(100, self._drain_events)
         self.master.protocol("WM_DELETE_WINDOW", self._on_close)
 
         if self.cfg.server_url and (self.cfg.api_key or self.cfg.token):
-            self.after(200, lambda: self.on_connect(use_saved_token=True))
+            self.after(250, lambda: self.on_connect(use_saved_token=True))
 
     # ------------------------------------------------------------- widgets
 
@@ -64,8 +85,7 @@ class App(ttk.Frame):
         self.var_password = tk.StringVar()
         self.var_apikey = tk.StringVar(value=self.cfg.api_key)
         self.var_authmode = tk.StringVar(value="API key" if self.cfg.api_key else "Password")
-        self.var_search = tk.StringVar()
-        self.var_hours = tk.StringVar(value=str(self.cfg.hours))
+        self.var_hours = tk.DoubleVar(value=self.cfg.hours)
         self.var_bitrate = tk.StringVar(value=str(self.cfg.bitrate))
         self.var_mono = tk.BooleanVar(value=self.cfg.mono)
         self.var_trim = tk.BooleanVar(value=self.cfg.trim_current_chapter)
@@ -73,214 +93,321 @@ class App(ttk.Frame):
         self.var_clear = tk.BooleanVar(value=self.cfg.clear_output)
         self.var_output = tk.StringVar(value=self.cfg.output_dir)
         self.var_status = tk.StringVar(value="Not connected.")
-        self.var_summary = tk.StringVar(value="No book selected.")
-        self.var_progress = tk.DoubleVar(value=0.0)
+        self.var_conn = tk.StringVar(value="Not connected")
+        self.var_summary = tk.StringVar(value="")
+        self.var_hours_label = tk.StringVar()
+        self._update_hours_label()
 
-    def _build_menu(self) -> None:
-        menubar = tk.Menu(self.master)
-        tools = tk.Menu(menubar, tearoff=0)
-        tools.add_command(label="Sign out (forget saved credentials)", command=self.on_sign_out)
-        tools.add_command(label="Server certificate...", command=self.on_set_ca_bundle)
-        tools.add_separator()
-        tools.add_command(label="Locate ffmpeg...", command=self.on_locate_ffmpeg)
-        tools.add_command(label="Download ffmpeg (Windows)", command=self.on_download_ffmpeg)
-        tools.add_separator()
-        tools.add_command(label="Open output folder", command=self.on_open_output)
-        tools.add_command(label="Clear download cache", command=self.on_clear_cache)
-        menubar.add_cascade(label="Tools", menu=tools)
-        help_menu = tk.Menu(menubar, tearoff=0)
-        help_menu.add_command(label="About", command=self.on_about)
-        menubar.add_cascade(label="Help", menu=help_menu)
-        self.master.config(menu=menubar)
+    def _build_layout(self) -> None:
+        self.rowconfigure(0, weight=1)
+        self.columnconfigure(1, weight=1)
+        self._build_sidebar()
+        self._build_main()
 
-    def _build_widgets(self) -> None:
-        self.columnconfigure(0, weight=1)
-        self.rowconfigure(1, weight=1)
+    # -- sidebar ----------------------------------------------------------
 
-        # --- connection row -------------------------------------------------
-        conn = ttk.LabelFrame(self, text="Audiobookshelf server", padding=PAD)
-        conn.grid(row=0, column=0, sticky="ew")
-        # Let the credential fields take the slack, not the mode selector.
-        conn.columnconfigure(3, weight=1)
+    def _build_sidebar(self) -> None:
+        bar = ctk.CTkFrame(self, width=SIDEBAR_WIDTH, corner_radius=0)
+        bar.grid(row=0, column=0, sticky="nsew")
+        bar.grid_propagate(False)
+        bar.columnconfigure(0, weight=1)
+        bar.rowconfigure(7, weight=1)
 
-        ttk.Label(conn, text="Server").grid(row=0, column=0, padx=(0, 4), sticky="w")
-        server_entry = ttk.Entry(conn, textvariable=self.var_server)
-        server_entry.grid(row=0, column=1, columnspan=3, sticky="ew")
-        server_entry.bind("<Return>", lambda _e: self.on_connect())
-        self.btn_connect = ttk.Button(conn, text="Connect", command=self.on_connect)
-        self.btn_connect.grid(row=0, column=4, rowspan=2, padx=(PAD, 0), sticky="ns")
+        ctk.CTkLabel(
+            bar,
+            text="Audiobookshelf",
+            font=ctk.CTkFont(size=19, weight="bold"),
+            anchor="w",
+        ).grid(row=0, column=0, sticky="ew", padx=PAD + 6, pady=(PAD + 8, 0))
+        ctk.CTkLabel(
+            bar,
+            text="for Shokz OpenSwim",
+            font=ctk.CTkFont(size=12),
+            text_color=MUTED,
+            anchor="w",
+        ).grid(row=1, column=0, sticky="ew", padx=PAD + 6, pady=(0, PAD + 6))
 
-        ttk.Label(conn, text="Sign in with").grid(row=1, column=0, padx=(0, 4), pady=(4, 0), sticky="w")
-        mode = ttk.Combobox(
-            conn,
-            textvariable=self.var_authmode,
-            values=("Password", "API key"),
-            width=10,
-            state="readonly",
+        ctk.CTkLabel(bar, text="Server", anchor="w", text_color=MUTED).grid(
+            row=2, column=0, sticky="ew", padx=PAD + 6
         )
-        mode.grid(row=1, column=1, pady=(4, 0), sticky="w")
-        mode.bind("<<ComboboxSelected>>", lambda _e: self._update_auth_mode())
+        server = ctk.CTkEntry(bar, textvariable=self.var_server, placeholder_text="abs.example.com")
+        server.grid(row=3, column=0, sticky="ew", padx=PAD + 6, pady=(2, PAD))
+        server.bind("<Return>", lambda _e: self.on_connect())
 
-        # Password mode: user + password. API-key mode: a single key field.
-        self.frame_password = ttk.Frame(conn)
-        self.frame_password.grid(row=1, column=2, columnspan=2, pady=(4, 0), sticky="ew")
-        ttk.Label(self.frame_password, text="User").grid(row=0, column=0, padx=(PAD, 4))
-        ttk.Entry(self.frame_password, textvariable=self.var_user, width=16).grid(row=0, column=1)
-        ttk.Label(self.frame_password, text="Password").grid(row=0, column=2, padx=(PAD, 4))
-        password_entry = ttk.Entry(
-            self.frame_password, textvariable=self.var_password, show="*", width=18
+        self.mode_switch = ctk.CTkSegmentedButton(
+            bar,
+            values=["Password", "API key"],
+            variable=self.var_authmode,
+            command=lambda _v: self._update_auth_mode(),
         )
-        password_entry.grid(row=0, column=3)
+        self.mode_switch.grid(row=4, column=0, sticky="ew", padx=PAD + 6)
+
+        credentials = ctk.CTkFrame(bar, fg_color="transparent")
+        credentials.grid(row=5, column=0, sticky="ew", padx=PAD + 6, pady=(PAD, 0))
+        credentials.columnconfigure(0, weight=1)
+
+        self.frame_password = ctk.CTkFrame(credentials, fg_color="transparent")
+        self.frame_password.grid(row=0, column=0, sticky="ew")
+        self.frame_password.columnconfigure(0, weight=1)
+        self._caption(self.frame_password, "User", row=0)
+        ctk.CTkEntry(self.frame_password, textvariable=self.var_user).grid(
+            row=1, column=0, sticky="ew", pady=(2, 8)
+        )
+        self._caption(self.frame_password, "Password", row=2)
+        password_entry = ctk.CTkEntry(
+            self.frame_password, textvariable=self.var_password, show="\u2022"
+        )
+        password_entry.grid(row=3, column=0, sticky="ew", pady=(2, 0))
         password_entry.bind("<Return>", lambda _e: self.on_connect())
 
-        self.frame_apikey = ttk.Frame(conn)
-        self.frame_apikey.grid(row=1, column=2, columnspan=2, pady=(4, 0), sticky="ew")
-        self.frame_apikey.columnconfigure(1, weight=1)
-        ttk.Label(self.frame_apikey, text="API key").grid(row=0, column=0, padx=(PAD, 4))
-        apikey_entry = ttk.Entry(self.frame_apikey, textvariable=self.var_apikey, show="*")
-        apikey_entry.grid(row=0, column=1, sticky="ew")
+        self.frame_apikey = ctk.CTkFrame(credentials, fg_color="transparent")
+        self.frame_apikey.grid(row=0, column=0, sticky="ew")
+        self.frame_apikey.columnconfigure(0, weight=1)
+        self._caption(self.frame_apikey, "API key", row=0)
+        apikey_entry = ctk.CTkEntry(
+            self.frame_apikey, textvariable=self.var_apikey, show="\u2022"
+        )
+        apikey_entry.grid(row=1, column=0, sticky="ew", pady=(2, 0))
         apikey_entry.bind("<Return>", lambda _e: self.on_connect())
+        ctk.CTkLabel(
+            self.frame_apikey,
+            text="Audiobookshelf \u2192 Settings \u2192 Users \u2192 API Keys",
+            font=ctk.CTkFont(size=10),
+            text_color=MUTED,
+            anchor="w",
+            wraplength=SIDEBAR_WIDTH - 40,
+            justify="left",
+        ).grid(row=2, column=0, sticky="ew", pady=(6, 0))
         self._update_auth_mode()
 
-        # --- middle: books | plan -------------------------------------------
-        middle = ttk.Frame(self)
-        middle.grid(row=1, column=0, sticky="nsew", pady=(PAD, 0))
-        middle.rowconfigure(0, weight=1)
-        middle.columnconfigure(0, weight=2)
-        middle.columnconfigure(1, weight=3)
-
-        books = ttk.LabelFrame(middle, text="Books", padding=PAD)
-        books.grid(row=0, column=0, sticky="nsew")
-        books.rowconfigure(1, weight=1)
-        books.columnconfigure(0, weight=1)
-
-        search_row = ttk.Frame(books)
-        search_row.grid(row=0, column=0, sticky="ew", pady=(0, 4))
-        search_row.columnconfigure(0, weight=1)
-        search_entry = ttk.Entry(search_row, textvariable=self.var_search, width=12)
-        search_entry.grid(row=0, column=0, sticky="ew")
-        search_entry.bind("<Return>", lambda _e: self.on_search())
-        ttk.Button(search_row, text="Search", width=8, command=self.on_search).grid(
-            row=0, column=1, padx=(4, 0)
+        self.btn_connect = ctk.CTkButton(bar, text="Connect", height=36, command=self.on_connect)
+        self.btn_connect.grid(row=6, column=0, sticky="ew", padx=PAD + 6, pady=(PAD, 6))
+        self.lbl_conn = ctk.CTkLabel(
+            bar,
+            textvariable=self.var_conn,
+            font=ctk.CTkFont(size=11),
+            text_color=MUTED,
+            anchor="w",
+            wraplength=SIDEBAR_WIDTH - 32,
+            justify="left",
         )
-        ttk.Button(search_row, text="In progress", width=11, command=self.on_load_in_progress).grid(
-            row=0, column=2, padx=(4, 0)
+        self.lbl_conn.grid(row=7, column=0, sticky="new", padx=PAD + 6)
+
+        ctk.CTkButton(
+            bar,
+            text="Tools",
+            height=32,
+            fg_color="transparent",
+            border_width=1,
+            border_color=HAIRLINE,
+            text_color=("gray10", "gray90"),
+            hover_color=ROW_HOVER,
+            command=self.on_tools_menu,
+        ).grid(row=8, column=0, sticky="ew", padx=PAD + 6, pady=(PAD, 6))
+
+        ctk.CTkLabel(bar, text="Appearance", anchor="w", text_color=MUTED).grid(
+            row=9, column=0, sticky="ew", padx=PAD + 6
+        )
+        self.appearance_menu = ctk.CTkOptionMenu(
+            bar, values=["System", "Light", "Dark"], command=self.on_appearance
+        )
+        self.appearance_menu.set(self.cfg.appearance or "System")
+        self.appearance_menu.grid(row=10, column=0, sticky="ew", padx=PAD + 6, pady=(2, PAD + 6))
+
+    # -- main area --------------------------------------------------------
+
+    def _build_main(self) -> None:
+        main = ctk.CTkFrame(self, fg_color="transparent")
+        main.grid(row=0, column=1, sticky="nsew", padx=PAD + 4, pady=PAD + 4)
+        main.columnconfigure(0, weight=1)
+        main.rowconfigure(1, weight=1)
+
+        # Search bar
+        top = ctk.CTkFrame(main, fg_color="transparent")
+        top.grid(row=0, column=0, sticky="ew")
+        top.columnconfigure(0, weight=1)
+        # No textvariable here on purpose - that would hide the placeholder.
+        self.search_entry = ctk.CTkEntry(
+            top, placeholder_text="Search your libraries...", height=34
+        )
+        self.search_entry.grid(row=0, column=0, sticky="ew")
+        self.search_entry.bind("<Return>", lambda _e: self.on_search())
+        ctk.CTkButton(top, text="Search", width=90, height=34, command=self.on_search).grid(
+            row=0, column=1, padx=(8, 0)
+        )
+        ctk.CTkButton(
+            top,
+            text="In progress",
+            width=110,
+            height=34,
+            fg_color="transparent",
+            border_width=1,
+            border_color=HAIRLINE,
+            text_color=("gray10", "gray90"),
+            hover_color=ROW_HOVER,
+            command=self.on_load_in_progress,
+        ).grid(row=0, column=2, padx=(8, 0))
+
+        # Books | chapters
+        content = ctk.CTkFrame(main, fg_color="transparent")
+        content.grid(row=1, column=0, sticky="nsew", pady=(PAD, 0))
+        content.rowconfigure(0, weight=1)
+        content.columnconfigure(0, weight=2)
+        content.columnconfigure(1, weight=3)
+
+        books_card = Card(content, title="BOOKS")
+        books_card.grid(row=0, column=0, sticky="nsew")
+        books_card.rowconfigure(books_card.body_row, weight=1)
+        books_card.columnconfigure(0, weight=1)
+        self.book_list = SelectableList(
+            books_card,
+            on_select=self.on_select_book,
+            placeholder="Connect to see the books you are listening to.",
+            fg_color="transparent",
+        )
+        self.book_list.grid(
+            row=books_card.body_row, column=0, sticky="nsew", padx=8, pady=(6, 10)
         )
 
-        list_wrap = ttk.Frame(books)
-        list_wrap.grid(row=1, column=0, sticky="nsew")
-        list_wrap.rowconfigure(0, weight=1)
-        list_wrap.columnconfigure(0, weight=1)
-        self.listbox = tk.Listbox(list_wrap, activestyle="none", exportselection=False)
-        self.listbox.grid(row=0, column=0, sticky="nsew")
-        scroll = ttk.Scrollbar(list_wrap, orient="vertical", command=self.listbox.yview)
-        scroll.grid(row=0, column=1, sticky="ns")
-        self.listbox.config(yscrollcommand=scroll.set)
-        self.listbox.bind("<<ListboxSelect>>", self.on_select_book)
-
-        plan_frame = ttk.LabelFrame(middle, text="Chapters to put on the player", padding=PAD)
-        plan_frame.grid(row=0, column=1, sticky="nsew", padx=(PAD, 0))
-        plan_frame.rowconfigure(0, weight=1)
-        plan_frame.columnconfigure(0, weight=1)
-
-        self.tree = ttk.Treeview(
-            plan_frame, columns=("no", "title", "len"), show="headings", selectmode="none"
+        plan_card = Card(content, title="CHAPTERS FOR THE PLAYER")
+        plan_card.grid(row=0, column=1, sticky="nsew", padx=(PAD, 0))
+        plan_card.rowconfigure(plan_card.body_row, weight=1)
+        plan_card.columnconfigure(0, weight=1)
+        self.chapter_table = ChapterTable(
+            plan_card, placeholder="Select a book to see the plan.", fg_color="transparent"
         )
-        self.tree.heading("no", text="#")
-        self.tree.heading("title", text="Chapter")
-        self.tree.heading("len", text="Length")
-        self.tree.column("no", width=40, anchor="e", stretch=False)
-        self.tree.column("title", width=200)
-        self.tree.column("len", width=70, anchor="e", stretch=False)
-        self.tree.grid(row=0, column=0, sticky="nsew")
-        tscroll = ttk.Scrollbar(plan_frame, orient="vertical", command=self.tree.yview)
-        tscroll.grid(row=0, column=1, sticky="ns")
-        self.tree.config(yscrollcommand=tscroll.set)
-        ttk.Label(plan_frame, textvariable=self.var_summary, justify="left").grid(
-            row=1, column=0, columnspan=2, sticky="w", pady=(4, 0)
+        self.chapter_table.grid(
+            row=plan_card.body_row, column=0, sticky="nsew", padx=8, pady=(6, 4)
+        )
+        self.lbl_summary = ctk.CTkLabel(
+            plan_card,
+            textvariable=self.var_summary,
+            justify="left",
+            anchor="w",
+            font=ctk.CTkFont(size=12),
+            text_color=MUTED,
+        )
+        self.lbl_summary.grid(
+            row=plan_card.body_row + 1, column=0, sticky="ew", padx=14, pady=(0, 10)
         )
 
-        # --- options ---------------------------------------------------------
-        options = ttk.LabelFrame(self, text="Options", padding=PAD)
-        options.grid(row=2, column=0, sticky="ew", pady=(PAD, 0))
-        options.columnconfigure(6, weight=1)
+        self._build_options(main)
+        self._build_actions(main)
 
-        ttk.Label(options, text="Playback time (h)").grid(row=0, column=0, padx=(0, 4), sticky="w")
-        hours = ttk.Spinbox(
-            options,
-            from_=0.25,
-            to=24.0,
-            increment=0.25,
-            width=6,
-            textvariable=self.var_hours,
-            command=self.refresh_plan,
+    def _build_options(self, main) -> None:
+        card = Card(main, title="OPTIONS")
+        card.grid(row=2, column=0, sticky="ew", pady=(PAD, 0))
+        card.columnconfigure(1, weight=1)
+        row = card.body_row
+
+        ctk.CTkLabel(card, text="Playback time", anchor="w").grid(
+            row=row, column=0, sticky="w", padx=(14, 10), pady=(10, 0)
         )
-        hours.grid(row=0, column=1, sticky="w")
-        hours.bind("<Return>", lambda _e: self.refresh_plan())
-        hours.bind("<FocusOut>", lambda _e: self.refresh_plan())
-
-        ttk.Label(options, text="kbit/s").grid(row=0, column=2, padx=(PAD, 4), sticky="w")
-        ttk.Combobox(
-            options,
-            textvariable=self.var_bitrate,
-            values=("32", "48", "64", "96", "128"),
-            width=5,
-            state="readonly",
-        ).grid(row=0, column=3, sticky="w")
-
-        ttk.Checkbutton(options, text="Mono", variable=self.var_mono).grid(
-            row=0, column=4, padx=(PAD, 0), sticky="w"
+        slider = ctk.CTkSlider(
+            card,
+            from_=0.5,
+            to=8.0,
+            number_of_steps=30,
+            variable=self.var_hours,
+            command=lambda _v: self._on_hours_changed(),
         )
-        ttk.Checkbutton(
-            options,
+        slider.grid(row=row, column=1, sticky="ew", pady=(10, 0))
+        ctk.CTkLabel(
+            card, textvariable=self.var_hours_label, width=54, anchor="e"
+        ).grid(row=row, column=2, sticky="e", padx=(10, 14), pady=(10, 0))
+
+        ctk.CTkLabel(card, text="Quality", anchor="w").grid(
+            row=row + 1, column=0, sticky="w", padx=(14, 10), pady=(10, 0)
+        )
+        quality = ctk.CTkFrame(card, fg_color="transparent")
+        quality.grid(row=row + 1, column=1, columnspan=2, sticky="ew", pady=(10, 0), padx=(0, 14))
+        ctk.CTkOptionMenu(
+            quality, values=["32", "48", "64", "96", "128"], variable=self.var_bitrate, width=90
+        ).grid(row=0, column=0, sticky="w")
+        ctk.CTkLabel(quality, text="kbit/s", text_color=MUTED).grid(
+            row=0, column=1, padx=(8, 20), sticky="w"
+        )
+        ctk.CTkSwitch(quality, text="Mono", variable=self.var_mono).grid(row=0, column=2, sticky="w")
+
+        switches = ctk.CTkFrame(card, fg_color="transparent")
+        switches.grid(
+            row=row + 2, column=0, columnspan=3, sticky="ew", padx=14, pady=(14, 12)
+        )
+        for column in range(3):
+            switches.columnconfigure(column, weight=1)
+        ctk.CTkSwitch(
+            switches,
             text="Start at current position",
             variable=self.var_trim,
             command=self.refresh_plan,
-        ).grid(row=0, column=5, padx=(PAD, 0), sticky="w")
-
-        ttk.Checkbutton(options, text="Sub-folder per book", variable=self.var_subfolder).grid(
-            row=1, column=0, columnspan=2, sticky="w", pady=(2, 0)
+        ).grid(row=0, column=0, sticky="w")
+        ctk.CTkSwitch(switches, text="Sub-folder per book", variable=self.var_subfolder).grid(
+            row=0, column=1, sticky="w"
         )
-        ttk.Checkbutton(options, text="Delete old mp3s first", variable=self.var_clear).grid(
-            row=1, column=2, columnspan=4, sticky="w", pady=(2, 0), padx=(PAD, 0)
-        )
-
-        ttk.Label(options, text="Save to").grid(row=2, column=0, pady=(PAD, 0), padx=(0, 4), sticky="w")
-        out_entry = ttk.Entry(options, textvariable=self.var_output)
-        out_entry.grid(row=2, column=1, columnspan=5, sticky="ew", pady=(PAD, 0))
-        ttk.Button(options, text="Browse...", command=self.on_browse).grid(
-            row=2, column=6, sticky="w", pady=(PAD, 0), padx=(4, 0)
+        ctk.CTkSwitch(switches, text="Delete old mp3s first", variable=self.var_clear).grid(
+            row=0, column=2, sticky="w"
         )
 
-        # --- actions ---------------------------------------------------------
-        actions = ttk.Frame(self)
+        output = ctk.CTkFrame(card, fg_color="transparent")
+        output.grid(row=row + 3, column=0, columnspan=3, sticky="ew", padx=14, pady=(0, 14))
+        output.columnconfigure(1, weight=1)
+        ctk.CTkLabel(output, text="Save to", anchor="w", width=96).grid(row=0, column=0, sticky="w")
+        ctk.CTkEntry(
+            output, textvariable=self.var_output, placeholder_text="e.g. E:\\ (the Shokz drive)"
+        ).grid(row=0, column=1, sticky="ew")
+        ctk.CTkButton(
+            output,
+            text="Browse",
+            width=90,
+            fg_color="transparent",
+            border_width=1,
+            border_color=HAIRLINE,
+            text_color=("gray10", "gray90"),
+            hover_color=ROW_HOVER,
+            command=self.on_browse,
+        ).grid(row=0, column=2, padx=(8, 0))
+
+    def _build_actions(self, main) -> None:
+        actions = ctk.CTkFrame(main, fg_color="transparent")
         actions.grid(row=3, column=0, sticky="ew", pady=(PAD, 0))
         actions.columnconfigure(2, weight=1)
-        self.btn_go = ttk.Button(
-            actions, text="Download & convert", command=self.on_download, state="disabled"
+
+        self.btn_go = ctk.CTkButton(
+            actions,
+            text="Download & convert",
+            height=40,
+            width=190,
+            font=ctk.CTkFont(size=13, weight="bold"),
+            command=self.on_download,
+            state="disabled",
         )
         self.btn_go.grid(row=0, column=0)
-        self.btn_cancel = ttk.Button(
-            actions, text="Cancel", command=self.on_cancel, state="disabled"
+        self.btn_cancel = ctk.CTkButton(
+            actions,
+            text="Cancel",
+            height=40,
+            width=90,
+            fg_color="transparent",
+            border_width=1,
+            border_color=HAIRLINE,
+            text_color=("gray10", "gray90"),
+            hover_color=ROW_HOVER,
+            command=self.on_cancel,
+            state="disabled",
         )
-        self.btn_cancel.grid(row=0, column=1, padx=(4, 0))
-        ttk.Progressbar(
-            actions, orient="horizontal", mode="determinate", maximum=1.0,
-            variable=self.var_progress,
-        ).grid(row=0, column=2, sticky="ew", padx=(PAD, 0))
+        self.btn_cancel.grid(row=0, column=1, padx=(8, 0))
+        self.progress = ctk.CTkProgressBar(actions, height=10)
+        self.progress.set(0)
+        self.progress.grid(row=0, column=2, sticky="ew", padx=(PAD, 0))
 
-        ttk.Label(self, textvariable=self.var_status).grid(
-            row=4, column=0, sticky="w", pady=(4, 0)
+        self.lbl_status = ctk.CTkLabel(
+            main, textvariable=self.var_status, anchor="w", text_color=MUTED
         )
+        self.lbl_status.grid(row=4, column=0, sticky="ew", pady=(10, 0))
 
-        log_frame = ttk.LabelFrame(self, text="Log", padding=4)
-        log_frame.grid(row=5, column=0, sticky="ew", pady=(4, 0))
-        log_frame.columnconfigure(0, weight=1)
-        self.log_widget = tk.Text(log_frame, height=6, width=60, wrap="none", state="disabled")
-        self.log_widget.grid(row=0, column=0, sticky="ew")
-        lscroll = ttk.Scrollbar(log_frame, orient="vertical", command=self.log_widget.yview)
-        lscroll.grid(row=0, column=1, sticky="ns")
-        self.log_widget.config(yscrollcommand=lscroll.set)
+        self.log_widget = ctk.CTkTextbox(main, height=110, activate_scrollbars=True)
+        self.log_widget.grid(row=5, column=0, sticky="ew", pady=(4, 0))
+        self.log_widget.configure(state="disabled")
 
     # ------------------------------------------------------- worker plumbing
 
@@ -299,64 +426,72 @@ class App(ttk.Frame):
         self.after(100, self._drain_events)
 
     def _ev_log(self, text: str) -> None:
-        self.log_widget.config(state="normal")
+        self.log_widget.configure(state="normal")
         self.log_widget.insert("end", text + "\n")
         self.log_widget.see("end")
-        self.log_widget.config(state="disabled")
+        self.log_widget.configure(state="disabled")
 
     def _ev_status(self, text: str) -> None:
         self.var_status.set(text)
 
     def _ev_progress(self, value: float) -> None:
-        self.var_progress.set(max(0.0, min(1.0, value)))
+        self.progress.set(max(0.0, min(1.0, value)))
 
     def _ev_error(self, text: str) -> None:
         self._ev_status(text.splitlines()[0] if text else "Error")
         self._ev_log("ERROR: " + text)
-        messagebox.showerror(APP_NAME, text)
+        show_message(self.master, APP_NAME, text)
 
     def _ev_busy(self, busy: bool) -> None:
-        state = "disabled" if busy else "normal"
-        self.btn_connect.config(state=state)
-        self.btn_cancel.config(state="normal" if busy else "disabled")
-        self.btn_go.config(
+        self.btn_connect.configure(state="disabled" if busy else "normal")
+        self.btn_cancel.configure(state="normal" if busy else "disabled")
+        self.btn_go.configure(
             state="disabled" if busy or not (self.plan and self.plan.chapters) else "normal"
         )
 
+    def _ev_connected(self, payload: tuple) -> None:
+        name, plaintext = payload
+        self.var_conn.set(
+            f"Connected as {name}\n{self.cfg.server_url}"
+            + ("\n\u26a0 unencrypted HTTP" if plaintext else "")
+        )
+        self.lbl_conn.configure(text_color=WARNING_COLOR if plaintext else MUTED)
+
     def _ev_books(self, books: List[dict]) -> None:
         self.books = books
-        self.listbox.delete(0, "end")
-        for book in books:
-            self.listbox.insert("end", _book_label(book))
-        if not books:
-            self._ev_status("No books found.")
+        self.book_list.set_items(
+            [_book_label(b) for b in books],
+            placeholder="No books found." if self.client else "Connect to see your books.",
+        )
+
+    def _ev_ffmpeg(self, _payload=None) -> None:
+        self._detect_ffmpeg()
 
     def _ev_plan(self, plan: Optional[Plan]) -> None:
         self.plan = plan
-        for row in self.tree.get_children():
-            self.tree.delete(row)
         if plan is None or not plan.chapters:
-            self.var_summary.set(
-                "No chapters could be determined for this book."
-                if plan
-                else "No book selected."
-            )
-            self.btn_go.config(state="disabled")
-            return
-        for plan_chapter in plan.chapters:
-            self.tree.insert(
-                "",
-                "end",
-                values=(
-                    plan_chapter.number,
-                    plan_chapter.chapter.title,
-                    format_duration(plan_chapter.duration),
+            self.chapter_table.set_rows(
+                [],
+                placeholder=(
+                    "No chapters could be determined for this book."
+                    if plan
+                    else "Select a book to see the plan."
                 ),
             )
+            self.var_summary.set("")
+            self.btn_go.configure(state="disabled")
+            return
+        self.chapter_table.set_rows(
+            [
+                (str(c.number), c.chapter.title, format_duration(c.duration))
+                for c in plan.chapters
+            ]
+        )
         first = plan.chapters[0].chapter
         self.var_summary.set(
-            "{n} chapter(s)  -  {dur} playback  -  {size} to download\n"
-            "Starting at chapter {idx}/{total} \"{title}\"  (your progress: {pos})".format(
+            "{n} chapters  \u00b7  {dur} playback  \u00b7  {size} to download\n"
+            "Starting at chapter {idx}/{total} \u201c{title}\u201d  \u00b7  "
+            "your progress: {pos}".format(
                 n=len(plan.chapters),
                 dur=format_duration(plan.duration),
                 size=format_size(plan.download_bytes),
@@ -366,10 +501,7 @@ class App(ttk.Frame):
                 pos=format_duration(plan.current_time),
             )
         )
-        self.btn_go.config(state="normal" if self.worker is None else "disabled")
-
-    def _ev_ffmpeg(self, _payload=None) -> None:
-        self._detect_ffmpeg()
+        self.btn_go.configure(state="normal" if self.worker is None else "disabled")
 
     def _ev_done(self, folder: Optional[str]) -> None:
         self.worker = None
@@ -379,7 +511,7 @@ class App(ttk.Frame):
 
     def _run_async(self, func: Callable[[], None]) -> None:
         if self.worker is not None and self.worker.is_alive():
-            messagebox.showinfo(APP_NAME, "Please wait for the running task to finish.")
+            show_message(self.master, APP_NAME, "Please wait for the running task to finish.")
             return
         self.cancel.clear()
         self._ev_busy(True)
@@ -405,12 +537,12 @@ class App(ttk.Frame):
     def on_connect(self, use_saved_token: bool = False) -> None:
         raw_server = self.var_server.get().strip()
         if not raw_server:
-            messagebox.showwarning(APP_NAME, "Please enter the server address.")
+            show_message(self.master, APP_NAME, "Please enter the server address.")
             return
         try:
             server = normalize_url(raw_server)
         except AbsError as exc:
-            messagebox.showwarning(APP_NAME, str(exc))
+            show_message(self.master, APP_NAME, str(exc))
             return
         # Show what we will actually talk to (a bare host becomes https://).
         self.var_server.set(server)
@@ -454,14 +586,11 @@ class App(ttk.Frame):
             self.cfg.token = client.token
             self.cfg.refresh_token = client.refresh_token
             self.cfg.save()
-            warning = "  (WARNING: unencrypted HTTP)" if client.uses_plaintext else ""
-            self._post(
-                "status",
-                "Connected as {}.{}".format(user.get("username") or username, warning),
-            )
+            name = user.get("username") or username
+            self._post("connected", (name, client.uses_plaintext))
             self._post("log", f"Connected to {client.base_url}")
             self._post("books", client.items_in_progress())
-            self._post("status", "Select the book you are listening to." + warning)
+            self._post("status", "Select the book you are listening to.")
 
         self._run_async(job)
 
@@ -471,15 +600,15 @@ class App(ttk.Frame):
             return True
         if self.cfg.allow_plaintext_http:
             return True
-        proceed = messagebox.askokcancel(
-            APP_NAME,
+        proceed = ask_yes_no(
+            self.master,
+            "Unencrypted connection",
             f"{server} is an unencrypted connection.\n\n"
             "Your password or API key would be sent over the network in plain "
             "text, where anyone on the same network can read it.\n\n"
             "Use https:// instead if your server supports it.\n\n"
             "Continue anyway?",
-            icon="warning",
-            default="cancel",
+            danger=True,
         )
         if proceed:
             self.cfg.allow_plaintext_http = True
@@ -493,8 +622,11 @@ class App(ttk.Frame):
         self.cfg.save()
 
     def on_sign_out(self) -> None:
-        if not messagebox.askyesno(
-            APP_NAME, "Forget the saved API key and tokens on this computer?"
+        if not ask_yes_no(
+            self.master,
+            "Sign out",
+            "Forget the saved API key and tokens on this computer?",
+            danger=True,
         ):
             return
         self.cfg.forget_credentials()
@@ -502,6 +634,8 @@ class App(ttk.Frame):
         self.client = None
         self.var_apikey.set("")
         self.var_password.set("")
+        self.var_conn.set("Not connected")
+        self.lbl_conn.configure(text_color=MUTED)
         self._ev_books([])
         self._ev_plan(None)
         self._ev_status("Signed out.")
@@ -531,7 +665,7 @@ class App(ttk.Frame):
         self._run_async(job)
 
     def on_search(self) -> None:
-        query = self.var_search.get().strip()
+        query = self.search_entry.get().strip()
         if not query:
             self.on_load_in_progress()
             return
@@ -546,12 +680,10 @@ class App(ttk.Frame):
 
         self._run_async(job)
 
-    def on_select_book(self, _event=None) -> None:
-        selection = self.listbox.curselection()
-        if not selection or not self.client:
+    def on_select_book(self, index: int) -> None:
+        if not self.client or not (0 <= index < len(self.books)):
             return
-        book = self.books[selection[0]]
-        item_id = book.get("id")
+        item_id = self.books[index].get("id")
         if not item_id:
             return
         client = self.client
@@ -579,16 +711,18 @@ class App(ttk.Frame):
 
     def on_download(self) -> None:
         if not self.plan or not self.plan.chapters or not self.client:
-            messagebox.showwarning(APP_NAME, "Select a book first.")
+            show_message(self.master, APP_NAME, "Select a book first.")
             return
         if not self._require_ffmpeg():
             return
         output = Path(self.var_output.get().strip() or ".")
         if self.var_clear.get():
             target = output / sanitize(self.plan.title, 50) if self.var_subfolder.get() else output
-            if not messagebox.askyesno(
-                APP_NAME,
+            if not ask_yes_no(
+                self.master,
+                "Delete old files",
                 f"Delete all existing .mp3 files in\n{target}\nbefore writing the new ones?",
+                danger=True,
             ):
                 return
         self._save_options()
@@ -643,11 +777,14 @@ class App(ttk.Frame):
             else:
                 subprocess.Popen(["xdg-open", str(folder)])
         except OSError as exc:
-            messagebox.showerror(APP_NAME, str(exc))
+            show_message(self.master, APP_NAME, str(exc))
 
     def on_clear_cache(self) -> None:
-        if not messagebox.askyesno(
-            APP_NAME, "Delete all cached source files?\nThey will be re-downloaded when needed."
+        if not ask_yes_no(
+            self.master,
+            "Clear cache",
+            "Delete all cached source files?\nThey will be re-downloaded when needed.",
+            danger=True,
         ):
             return
         freed = clear_cache()
@@ -680,9 +817,44 @@ class App(ttk.Frame):
 
         self._run_async(job)
 
+    def on_appearance(self, mode: str) -> None:
+        ctk.set_appearance_mode(mode)
+        self.cfg.appearance = mode
+        self.cfg.save()
+
+    def on_tools_menu(self) -> None:
+        """Pop up the tools menu, coloured to match the current theme."""
+        dark = ctk.get_appearance_mode() == "Dark"
+        menu = tk.Menu(
+            self.master,
+            tearoff=0,
+            bg="#2b2b2b" if dark else "#fafafa",
+            fg="#dce4ee" if dark else "#1a1a1a",
+            activebackground="#1f6aa5",
+            activeforeground="#ffffff",
+            bd=0,
+            relief="flat",
+        )
+        menu.add_command(label="Sign out (forget saved credentials)", command=self.on_sign_out)
+        menu.add_command(label="Server certificate...", command=self.on_set_ca_bundle)
+        menu.add_separator()
+        menu.add_command(label="Locate ffmpeg...", command=self.on_locate_ffmpeg)
+        menu.add_command(label="Download ffmpeg (Windows)", command=self.on_download_ffmpeg)
+        menu.add_separator()
+        menu.add_command(label="Open output folder", command=self.on_open_output)
+        menu.add_command(label="Clear download cache", command=self.on_clear_cache)
+        menu.add_separator()
+        menu.add_command(label="About", command=self.on_about)
+        try:
+            widget = self.focus_get() or self.master
+            menu.tk_popup(widget.winfo_pointerx(), widget.winfo_pointery())
+        finally:
+            menu.grab_release()
+
     def on_about(self) -> None:
-        messagebox.showinfo(
-            APP_NAME,
+        show_message(
+            self.master,
+            f"About {APP_NAME}",
             f"{APP_NAME} {__version__}\n\n"
             "Downloads the chapters you are about to listen to from Audiobookshelf\n"
             "and converts them into one mp3 per chapter for the Shokz OpenSwim.\n\n"
@@ -690,6 +862,14 @@ class App(ttk.Frame):
         )
 
     # -------------------------------------------------------------- helpers
+
+    @staticmethod
+    def _caption(parent, text: str, row: int) -> None:
+        """Small label above an entry. CustomTkinter hides placeholder_text
+        as soon as a textvariable is bound, so fields get real captions."""
+        ctk.CTkLabel(
+            parent, text=text, anchor="w", font=ctk.CTkFont(size=11), text_color=MUTED
+        ).grid(row=row, column=0, sticky="ew")
 
     def _update_auth_mode(self) -> None:
         """Show either the user+password fields or the API-key field."""
@@ -700,17 +880,27 @@ class App(ttk.Frame):
             self.frame_apikey.grid_remove()
             self.frame_password.grid()
 
+    def _on_hours_changed(self) -> None:
+        self._update_hours_label()
+        self.refresh_plan()
+
+    def _update_hours_label(self) -> None:
+        hours = self.var_hours.get()
+        whole = int(hours)
+        minutes = int(round((hours - whole) * 60))
+        self.var_hours_label.set(f"{whole}:{minutes:02d} h")
+
     def _target_seconds(self) -> float:
         try:
-            hours = float(self.var_hours.get().replace(",", "."))
-        except ValueError:
+            hours = float(self.var_hours.get())
+        except (ValueError, tk.TclError):
             hours = 2.0
-            self.var_hours.set("2.0")
+            self.var_hours.set(hours)
         return max(0.25, hours) * 3600.0
 
     def _require_client(self) -> bool:
         if self.client is None:
-            messagebox.showwarning(APP_NAME, "Connect to your Audiobookshelf server first.")
+            show_message(self.master, APP_NAME, "Connect to your Audiobookshelf server first.")
             return False
         return True
 
@@ -720,7 +910,8 @@ class App(ttk.Frame):
         self._detect_ffmpeg()
         if self.ffmpeg:
             return True
-        messagebox.showerror(
+        show_message(
+            self.master,
             APP_NAME,
             "ffmpeg was not found.\n\n"
             "Use Tools > Download ffmpeg (Windows) to install it automatically, "
@@ -759,19 +950,13 @@ def _book_label(book: dict) -> str:
     author = metadata.get("authorName") or metadata.get("author") or ""
     progress = book.get("userMediaProgress") or {}
     percent = progress.get("progress")
-    suffix = f"  [{percent * 100:.0f}%]" if isinstance(percent, (int, float)) else ""
-    return f"{title}{' - ' + author if author else ''}{suffix}"
+    suffix = f"   {percent * 100:.0f}%" if isinstance(percent, (int, float)) else ""
+    return f"{title}{'  -  ' + author if author else ''}{suffix}"
 
 
 def main() -> int:
-    root = tk.Tk()
-    try:
-        root.call("tk", "scaling", 1.2)
-    except tk.TclError:
-        pass
-    style = ttk.Style(root)
-    if "vista" in style.theme_names():
-        style.theme_use("vista")
+    ctk.set_default_color_theme("blue")
+    root = ctk.CTk()
     App(root)
     root.mainloop()
     return 0
