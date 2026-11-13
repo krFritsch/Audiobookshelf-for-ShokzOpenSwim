@@ -47,6 +47,15 @@ DEFAULT_TARGET = -16.0
 TRUE_PEAK_CEILING = -1.5
 TARGET_LRA = 11.0
 
+# Analysis is sampled rather than exhaustive. Narration is a very stationary
+# signal, so a few minutes spread across the export gives essentially the same
+# integrated figure as decoding all of it - and it keeps the wait constant
+# instead of growing with how much you asked for. Decoding a full 2-hour export
+# took over a minute, during which the window had nothing to show.
+MAX_ANALYSIS_SECONDS = 240.0
+SAMPLE_WINDOW_SECONDS = 20.0
+MEASURE_TIMEOUT_SECONDS = 180.0
+
 _JSON_BLOCK = re.compile(r"\{[^{}]*\"input_i\"[^{}]*\}", re.S)
 
 
@@ -88,6 +97,49 @@ class Loudness:
             f"alimiter=limit={limit:.4f}:attack=5:release=50:level=0,"
             f"aresample={sample_rate}"
         )
+
+
+def _slice_span(segments: List[Segment], start: float, length: float) -> List[Segment]:
+    """The part of the export between `start` and `start + length` seconds."""
+    out: List[Segment] = []
+    end = start + length
+    position = 0.0
+    for segment in segments:
+        seg_start, seg_end = position, position + segment.duration
+        position = seg_end
+        low, high = max(start, seg_start), min(end, seg_end)
+        if high - low <= 0.01:
+            continue
+        out.append(
+            Segment(
+                file=segment.file,
+                offset=segment.offset + (low - seg_start),
+                duration=high - low,
+            )
+        )
+    return out
+
+
+def sample_windows(
+    segments: List[Segment],
+    max_total: float = MAX_ANALYSIS_SECONDS,
+    window: float = SAMPLE_WINDOW_SECONDS,
+) -> List[Segment]:
+    """Pick evenly spread windows to measure, or everything if it is short.
+
+    The windows are spread across the export so a quiet opening or a loud
+    finale cannot skew the result the way one contiguous sample would.
+    """
+    total = sum(s.duration for s in segments)
+    if total <= max_total:
+        return list(segments)
+    count = max(1, int(max_total // window))
+    sampled: List[Segment] = []
+    for index in range(count):
+        centre = total * (index + 0.5) / count
+        start = max(0.0, min(centre - window / 2.0, total - window))
+        sampled.extend(_slice_span(segments, start, window))
+    return sampled
 
 
 def write_concat_list(
@@ -138,11 +190,11 @@ def measure(
     target_i: float = DEFAULT_TARGET,
     cancel: Optional[threading.Event] = None,
 ) -> Loudness:
-    """Measure the whole exported span in one pass."""
+    """Measure the export in one pass, sampling it when it is long."""
     if not segments:
         raise FfmpegError("Nothing to measure.")
     listing = work_dir / "loudness-span.txt"
-    write_concat_list(segments, sources, listing)
+    write_concat_list(sample_windows(segments), sources, listing)
     try:
         output = run_capture(
             [
@@ -164,6 +216,7 @@ def measure(
                 "-",
             ],
             cancel=cancel,
+            timeout=MEASURE_TIMEOUT_SECONDS,
         )
     finally:
         listing.unlink(missing_ok=True)

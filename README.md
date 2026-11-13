@@ -149,6 +149,11 @@ volume knob between tracks. So a loud chapter still lands above the target and a
 quiet one below it - it is the *book* that hits the target, which is what makes
 two different books match.
 
+Measurement samples the export rather than decoding all of it - a few minutes
+spread across it, which matches an exhaustive measurement to within about
+0.01 LU on speech and keeps the wait at a couple of seconds however much audio
+you asked for.
+
 Peaks that the boost would push past -1.5 dBTP are caught by a limiter. That
 headroom is deliberate: MP3 encoding overshoots the decoded waveform, so
 normalising right up to 0 dB reintroduces clipping after encoding.

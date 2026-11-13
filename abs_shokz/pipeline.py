@@ -155,7 +155,7 @@ def _measure_loudness(
     at their original level, and the log says so.
     """
     reporter.check()
-    reporter.status("Measuring loudness...")
+    reporter.status("Measuring loudness (a short sample of the book)...")
     segments = [s for chapter in plan.chapters for s in chapter.segments]
     try:
         result = measure(

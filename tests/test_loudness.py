@@ -6,20 +6,23 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import abs_shokz.pipeline as pipeline  # noqa: E402
-from abs_shokz.ffmpeg_tools import FfmpegError, find_ffmpeg  # noqa: E402
+from abs_shokz.ffmpeg_tools import FfmpegError, find_ffmpeg, run_capture  # noqa: E402
 from abs_shokz.loudness import (  # noqa: E402
     DEFAULT_TARGET,
     Loudness,
     measure,
     parse_measurement,
+    sample_windows,
     write_concat_list,
 )
+from abs_shokz.planning import AudioFile, Segment  # noqa: E402
 from abs_shokz.planning import build_plan  # noqa: E402
 
 _found = find_ffmpeg()
@@ -211,3 +214,71 @@ class TestLoudnessEndToEnd(unittest.TestCase):
     def test_measure_rejects_an_empty_span(self):
         with self.assertRaises(FfmpegError):
             measure(FFMPEG, [], {}, self.dir)
+
+
+class TestSampling(unittest.TestCase):
+    """Analysis is bounded so the wait does not grow with the export."""
+
+    @staticmethod
+    def _span(seconds, pieces=1):
+        each = seconds / pieces
+        return [
+            Segment(
+                file=AudioFile(ino=str(i), filename=f"{i}.m4b", ext="m4b",
+                               duration=each, size=1),
+                offset=0.0,
+                duration=each,
+            )
+            for i in range(pieces)
+        ]
+
+    def test_a_short_export_is_measured_whole(self):
+        span = self._span(120.0)
+        self.assertEqual(sample_windows(span, max_total=240.0), span)
+
+    def test_a_long_export_is_capped(self):
+        windows = sample_windows(self._span(7200.0), max_total=240.0, window=20.0)
+        self.assertAlmostEqual(sum(w.duration for w in windows), 240.0, delta=1.0)
+
+    def test_the_wait_stops_growing_with_the_export(self):
+        short = sum(w.duration for w in sample_windows(self._span(3600.0)))
+        long = sum(w.duration for w in sample_windows(self._span(36000.0)))
+        self.assertAlmostEqual(short, long, delta=1.0)
+
+    def test_windows_are_spread_across_the_whole_export(self):
+        """A drifting level must not be judged from one contiguous chunk."""
+        windows = sample_windows(self._span(6000.0, pieces=10), max_total=200.0, window=20.0)
+        touched = {w.file.ino for w in windows}
+        self.assertGreaterEqual(len(touched), 8)
+
+    def test_windows_stay_inside_the_source(self):
+        for w in sample_windows(self._span(7200.0, pieces=4), max_total=240.0, window=20.0):
+            self.assertGreaterEqual(w.offset, 0.0)
+            self.assertLessEqual(w.offset + w.duration, w.file.duration + 0.01)
+
+
+@unittest.skipIf(FFMPEG is None, "ffmpeg not installed")
+class TestRunCaptureIsInterruptible(unittest.TestCase):
+    """Regression: ffmpeg writes progress with carriage returns and no newline,
+    so reading by line blocked for the whole run - Cancel did nothing and the
+    window looked hung."""
+
+    LONG = ["-f", "lavfi", "-i", "anoisesrc=duration=900:sample_rate=44100",
+            "-af", "loudnorm=print_format=json", "-f", "null", "-"]
+
+    def test_cancel_is_noticed_promptly(self):
+        cancel = threading.Event()
+        threading.Timer(0.4, cancel.set).start()
+        start = time.monotonic()
+        with self.assertRaises(FfmpegError) as caught:
+            run_capture([str(FFMPEG), "-hide_banner", "-nostdin"] + self.LONG, cancel=cancel)
+        elapsed = time.monotonic() - start
+        self.assertIn("Cancel", str(caught.exception))
+        self.assertLess(elapsed, 5.0, f"cancel took {elapsed:.1f}s to be noticed")
+
+    def test_a_runaway_measurement_times_out(self):
+        start = time.monotonic()
+        with self.assertRaises(FfmpegError) as caught:
+            run_capture([str(FFMPEG), "-hide_banner", "-nostdin"] + self.LONG, timeout=1.0)
+        self.assertIn("longer than", str(caught.exception))
+        self.assertLess(time.monotonic() - start, 6.0)

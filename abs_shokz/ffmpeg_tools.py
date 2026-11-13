@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import threading
 import zipfile
 from pathlib import Path
@@ -272,8 +273,14 @@ def _run(args: List[str], cancel: Optional[threading.Event]) -> None:
 def run_capture(
     args: List[str],
     cancel: Optional[threading.Event] = None,
+    timeout: Optional[float] = None,
 ) -> str:
-    """Run ffmpeg and return everything it printed (for measurement passes)."""
+    """Run ffmpeg and return everything it printed (for measurement passes).
+
+    Reads in chunks rather than by line on purpose: ffmpeg writes its progress
+    with carriage returns and no newline, so a readline() here blocks for the
+    whole run - which made Cancel do nothing and the window look hung.
+    """
     try:
         proc = subprocess.Popen(
             args,
@@ -286,18 +293,23 @@ def run_capture(
         raise FfmpegError(f"Could not start ffmpeg: {exc}") from exc
 
     chunks: List[str] = []
+    started = time.monotonic()
     assert proc.stdout is not None
     try:
         while True:
             if cancel is not None and cancel.is_set():
                 proc.terminate()
                 raise FfmpegError("Cancelled.")
-            line = proc.stdout.readline()
-            if not line:
+            if timeout is not None and time.monotonic() - started > timeout:
+                proc.terminate()
+                raise FfmpegError(f"ffmpeg took longer than {timeout:.0f}s; gave up.")
+            chunk = proc.stdout.read1(8192)
+            if not chunk:
                 if proc.poll() is not None:
                     break
+                time.sleep(0.05)
                 continue
-            chunks.append(line.decode("utf-8", "replace"))
+            chunks.append(chunk.decode("utf-8", "replace"))
     finally:
         proc.stdout.close()
         proc.wait()
