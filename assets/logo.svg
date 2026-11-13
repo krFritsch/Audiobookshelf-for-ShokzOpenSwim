@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Audiobookshelf for Shokz OpenSwim">
+  <title>Audiobookshelf for Shokz OpenSwim</title>
+  <g fill="none" stroke="#2E86C8" stroke-width="4.5" stroke-linecap="round">
+    <path d="M20.5 38a11.5 11.5 0 0 1 23 0"/>
+    <path d="M12.5 38a19.5 19.5 0 0 1 39 0"/>
+  </g>
+  <circle cx="32" cy="38" r="4.5" fill="#123A55"/>
+  <path d="M9 44.5q5.75-4 11.5 0t11.5 0t11.5 0t11.5 0" fill="none" stroke="#123A55" stroke-width="3.4" stroke-linecap="round"/>
+</svg>

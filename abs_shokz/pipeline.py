@@ -8,11 +8,13 @@ from typing import Callable
 
 from .absclient import AbsClient
 from .config import cache_dir
-from .ffmpeg_tools import encode_chapter
+from .ffmpeg_tools import FfmpegError, encode_chapter
+from .loudness import DEFAULT_TARGET, measure
 from .planning import Plan, format_size, sanitize
 
-# Rough split of the progress bar between the two phases.
-DOWNLOAD_SHARE = 0.6
+# Rough split of the progress bar between the phases.
+DOWNLOAD_SHARE = 0.55
+MEASURE_SHARE = 0.05
 
 
 class Cancelled(Exception):
@@ -73,6 +75,8 @@ def run_job(
     mono: bool = True,
     book_subfolder: bool = True,
     clear_output: bool = False,
+    normalize_loudness: bool = True,
+    loudness_target: float = DEFAULT_TARGET,
 ) -> Path:
     """Download + convert everything in `plan`. Returns the output folder."""
     if not plan.chapters:
@@ -96,6 +100,12 @@ def run_job(
 
     sources = _download_sources(client, plan, reporter)
 
+    audio_filter = ""
+    if normalize_loudness:
+        audio_filter = _measure_loudness(
+            plan, sources, ffmpeg, target, reporter, loudness_target
+        )
+
     reporter.status("Converting chapters...")
     total = len(plan.chapters)
     for position, plan_chapter in enumerate(plan.chapters, start=1):
@@ -117,14 +127,51 @@ def run_job(
             },
             bitrate=bitrate,
             mono=mono,
+            audio_filter=audio_filter,
             cancel=reporter.cancel,
         )
         reporter.log(f"{plan_chapter.filename}")
-        reporter.progress(DOWNLOAD_SHARE + (1 - DOWNLOAD_SHARE) * position / total)
+        done = DOWNLOAD_SHARE + MEASURE_SHARE
+        reporter.progress(done + (1 - done) * position / total)
 
     reporter.progress(1.0)
     reporter.status(f"Done - {total} chapter(s) in {target}")
     return target
+
+
+def _measure_loudness(
+    plan: Plan,
+    sources: dict,
+    ffmpeg: Path,
+    work_dir: Path,
+    reporter: Reporter,
+    loudness_target: float,
+) -> str:
+    """Measure the whole export once and return the filter every chapter gets.
+
+    One measurement, one gain: chapters keep their level relative to each
+    other while separate books are brought to a common target. Failure here
+    is not worth losing the export over - the files are still written, just
+    at their original level, and the log says so.
+    """
+    reporter.check()
+    reporter.status("Measuring loudness...")
+    segments = [s for chapter in plan.chapters for s in chapter.segments]
+    try:
+        result = measure(
+            ffmpeg, segments, sources, work_dir, loudness_target, reporter.cancel
+        )
+    except FfmpegError as exc:
+        reporter.log(f"Loudness not matched ({exc}); writing at the original level.")
+        reporter.progress(DOWNLOAD_SHARE + MEASURE_SHARE)
+        return ""
+    reporter.log(
+        "Loudness {measured:+.1f} LUFS -> {target:+.1f} LUFS ({gain:+.1f} dB)".format(
+            measured=result.measured_i, target=result.target_i, gain=result.gain_db
+        )
+    )
+    reporter.progress(DOWNLOAD_SHARE + MEASURE_SHARE)
+    return result.filter_string()
 
 
 def _download_sources(client: AbsClient, plan: Plan, reporter: Reporter) -> dict:

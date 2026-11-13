@@ -24,8 +24,9 @@ except ImportError as exc:  # pragma: no cover - dependency check
 
 from . import APP_NAME, __version__
 from .absclient import AbsClient, AbsError, AuthError, is_plaintext, normalize_url
-from .config import Config
+from .config import Config, resource_path
 from .ffmpeg_tools import FfmpegError, download_ffmpeg, find_ffmpeg
+from .loudness import TARGET_CHOICES, TARGET_NOTES
 from .pipeline import Cancelled, Reporter, clear_cache, run_job
 from .planning import Plan, build_plan, format_duration, format_size, sanitize
 from .widgets import (
@@ -71,6 +72,9 @@ class App(ctk.CTkFrame):
         self._build_vars()
         self._build_layout()
         self._detect_ffmpeg()
+        self._set_window_icon()
+        # CustomTkinter sets its own icon shortly after start-up; re-apply ours.
+        self.after(300, self._set_window_icon)
         self.after(100, self._drain_events)
         self.master.protocol("WM_DELETE_WINDOW", self._on_close)
 
@@ -88,6 +92,8 @@ class App(ctk.CTkFrame):
         self.var_hours = tk.DoubleVar(value=self.cfg.hours)
         self.var_bitrate = tk.StringVar(value=str(self.cfg.bitrate))
         self.var_mono = tk.BooleanVar(value=self.cfg.mono)
+        self.var_normalize = tk.BooleanVar(value=self.cfg.normalize_loudness)
+        self.var_loudness = tk.StringVar(value=str(int(self.cfg.loudness_target)))
         self.var_trim = tk.BooleanVar(value=self.cfg.trim_current_chapter)
         self.var_subfolder = tk.BooleanVar(value=self.cfg.book_subfolder)
         self.var_clear = tk.BooleanVar(value=self.cfg.clear_output)
@@ -329,9 +335,39 @@ class App(ctk.CTkFrame):
         )
         ctk.CTkSwitch(quality, text="Mono", variable=self.var_mono).grid(row=0, column=2, sticky="w")
 
+        ctk.CTkLabel(card, text="Loudness", anchor="w").grid(
+            row=row + 2, column=0, sticky="w", padx=(14, 10), pady=(10, 0)
+        )
+        loud = ctk.CTkFrame(card, fg_color="transparent")
+        loud.grid(row=row + 2, column=1, columnspan=2, sticky="ew", pady=(10, 0), padx=(0, 14))
+        self.menu_loudness = ctk.CTkOptionMenu(
+            loud,
+            values=list(TARGET_CHOICES),
+            variable=self.var_loudness,
+            width=90,
+            command=lambda _v: self._update_loudness_note(),
+        )
+        self.menu_loudness.grid(row=0, column=0, sticky="w")
+        ctk.CTkLabel(loud, text="LUFS", text_color=MUTED).grid(
+            row=0, column=1, padx=(8, 20), sticky="w"
+        )
+        ctk.CTkSwitch(
+            loud,
+            text="Match every book",
+            variable=self.var_normalize,
+            command=self._update_loudness_note,
+        ).grid(row=0, column=2, sticky="w")
+        self.lbl_loudness = ctk.CTkLabel(
+            card, text="", anchor="w", font=ctk.CTkFont(size=11), text_color=MUTED
+        )
+        self.lbl_loudness.grid(
+            row=row + 3, column=1, columnspan=2, sticky="w", pady=(2, 0), padx=(0, 14)
+        )
+        self._update_loudness_note()
+
         switches = ctk.CTkFrame(card, fg_color="transparent")
         switches.grid(
-            row=row + 2, column=0, columnspan=3, sticky="ew", padx=14, pady=(14, 12)
+            row=row + 4, column=0, columnspan=3, sticky="ew", padx=14, pady=(14, 12)
         )
         for column in range(3):
             switches.columnconfigure(column, weight=1)
@@ -349,7 +385,7 @@ class App(ctk.CTkFrame):
         )
 
         output = ctk.CTkFrame(card, fg_color="transparent")
-        output.grid(row=row + 3, column=0, columnspan=3, sticky="ew", padx=14, pady=(0, 14))
+        output.grid(row=row + 5, column=0, columnspan=3, sticky="ew", padx=14, pady=(0, 14))
         output.columnconfigure(1, weight=1)
         ctk.CTkLabel(output, text="Save to", anchor="w", width=96).grid(row=0, column=0, sticky="w")
         ctk.CTkEntry(
@@ -730,6 +766,7 @@ class App(ctk.CTkFrame):
         client, plan, ffmpeg = self.client, self.plan, self.ffmpeg
         bitrate, mono = int(self.var_bitrate.get()), self.var_mono.get()
         subfolder, clear = self.var_subfolder.get(), self.var_clear.get()
+        normalize, loud_target = self.var_normalize.get(), self._loudness_target()
 
         def job() -> None:
             reporter = Reporter(
@@ -748,6 +785,8 @@ class App(ctk.CTkFrame):
                 mono=mono,
                 book_subfolder=subfolder,
                 clear_output=clear,
+                normalize_loudness=normalize,
+                loudness_target=loud_target,
             )
             self._post("done", str(folder))
 
@@ -874,6 +913,39 @@ class App(ctk.CTkFrame):
             parent, text=text, anchor="w", font=ctk.CTkFont(size=11), text_color=MUTED
         ).grid(row=row, column=0, sticky="ew")
 
+    def _loudness_target(self) -> float:
+        try:
+            return float(self.var_loudness.get())
+        except (ValueError, tk.TclError):
+            return -16.0
+
+    def _update_loudness_note(self) -> None:
+        if not self.var_normalize.get():
+            self.lbl_loudness.configure(
+                text="Off - each book keeps the level its publisher mastered it at."
+            )
+            self.menu_loudness.configure(state="disabled")
+            return
+        self.menu_loudness.configure(state="normal")
+        note = TARGET_NOTES.get(self.var_loudness.get(), "")
+        self.lbl_loudness.configure(
+            text=f"{note}. One gain per book, so chapters keep their relative levels."
+        )
+
+    def _set_window_icon(self) -> None:
+        """Title-bar icon. Never let a missing asset stop the app starting."""
+        try:
+            ico = resource_path("assets", "icon.ico")
+            if os.name == "nt" and ico.is_file():
+                self.master.iconbitmap(default=str(ico))
+                return
+            png = resource_path("assets", "icon-64.png")
+            if png.is_file():
+                self._icon_image = tk.PhotoImage(file=str(png))
+                self.master.iconphoto(True, self._icon_image)
+        except Exception:  # noqa: BLE001 - cosmetic only
+            pass
+
     def _update_auth_mode(self) -> None:
         """Show either the user+password fields or the API-key field."""
         if self.var_authmode.get() == "API key":
@@ -933,6 +1005,8 @@ class App(ctk.CTkFrame):
         self.cfg.hours = float(self._target_seconds() / 3600.0)
         self.cfg.bitrate = int(self.var_bitrate.get())
         self.cfg.mono = self.var_mono.get()
+        self.cfg.normalize_loudness = self.var_normalize.get()
+        self.cfg.loudness_target = self._loudness_target()
         self.cfg.trim_current_chapter = self.var_trim.get()
         self.cfg.book_subfolder = self.var_subfolder.get()
         self.cfg.clear_output = self.var_clear.get()

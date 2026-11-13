@@ -269,6 +269,47 @@ def _run(args: List[str], cancel: Optional[threading.Event]) -> None:
         raise FfmpegError("ffmpeg failed:\n" + "".join(output[-15:]).strip())
 
 
+def run_capture(
+    args: List[str],
+    cancel: Optional[threading.Event] = None,
+) -> str:
+    """Run ffmpeg and return everything it printed (for measurement passes)."""
+    try:
+        proc = subprocess.Popen(
+            args,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            creationflags=_NO_WINDOW,
+        )
+    except OSError as exc:
+        raise FfmpegError(f"Could not start ffmpeg: {exc}") from exc
+
+    chunks: List[str] = []
+    assert proc.stdout is not None
+    try:
+        while True:
+            if cancel is not None and cancel.is_set():
+                proc.terminate()
+                raise FfmpegError("Cancelled.")
+            line = proc.stdout.readline()
+            if not line:
+                if proc.poll() is not None:
+                    break
+                continue
+            chunks.append(line.decode("utf-8", "replace"))
+    finally:
+        proc.stdout.close()
+        proc.wait()
+
+    output = "".join(chunks)
+    if proc.returncode != 0:
+        raise FfmpegError(
+            "ffmpeg failed:\n" + "\n".join(output.splitlines()[-15:]).strip()
+        )
+    return output
+
+
 def _encode_args(
     ffmpeg: Path,
     source: Path,
@@ -277,6 +318,7 @@ def _encode_args(
     dest: Path,
     bitrate: int,
     mono: bool,
+    audio_filter: str = "",
 ) -> List[str]:
     args = [
         str(ffmpeg),
@@ -298,6 +340,12 @@ def _encode_args(
         "-dn",
         "-map_metadata",
         "-1",
+    ]
+    if audio_filter:
+        # Loudness matching, when the caller asked for it. Every chapter of a
+        # book is given the same filter string, so they all move by one gain.
+        args += ["-af", audio_filter]
+    args += [
         "-c:a",
         "libmp3lame",
         "-b:a",
@@ -319,6 +367,7 @@ def encode_chapter(
     tags: dict,
     bitrate: int = 64,
     mono: bool = True,
+    audio_filter: str = "",
     cancel: Optional[threading.Event] = None,
 ) -> None:
     """Write one chapter as a single mp3, joining slices when it spans files."""
@@ -337,6 +386,7 @@ def encode_chapter(
                     temp,
                     bitrate,
                     mono,
+                    audio_filter,
                 ),
                 cancel,
             )
@@ -353,6 +403,7 @@ def encode_chapter(
                         part,
                         bitrate,
                         mono,
+                        audio_filter,
                     ),
                     cancel,
                 )

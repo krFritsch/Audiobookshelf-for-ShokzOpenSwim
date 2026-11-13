@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" alt="" width="72" align="left" hspace="12">
+
 # Audiobookshelf for Shokz OpenSwim
 
 A small Windows GUI that takes the audiobook you are currently listening to on
@@ -111,6 +113,7 @@ Two options, selectable with *Sign in with*:
 | Start at current position | Cuts the *first* chapter at your exact progress instead of starting it from the beginning. |
 | Sub-folder per book | Writes into `<output>\<Book title>\` instead of directly into the output folder. |
 | Delete old mp3s first | Removes the `.mp3` files already in the target folder before writing (asks first). Handy for wiping last week's session off the player. |
+| Loudness | Brings every book to the same perceived level. See [Loudness matching](#loudness-matching). |
 | Appearance | *System* follows your Windows light/dark setting; *Light* and *Dark* force one. |
 
 ### Tips for the OpenSwim
@@ -121,6 +124,36 @@ Two options, selectable with *Sign in with*:
   the order is preserved. Copying a whole folder in Explorer can scramble it.
 * Keep *Sub-folder per book* on if you want to keep several books apart; turn it
   off to write straight into the player's root.
+
+## Loudness matching
+
+Audiobooks arrive mastered at very different levels. On a bone-conduction
+player underwater - quiet to begin with, in a noisy pool, with the buttons out
+of reach - that difference is the difference between comfortable and unusable.
+
+Each export is measured once (EBU R128 / ITU-R BS.1770, in LUFS) and brought to
+a target, **-16 LUFS** by default:
+
+| Target | Why |
+| --- | --- |
+| -14 LUFS | Loudest. Streaming level - for noisy pools. |
+| **-16 LUFS** | **Default.** The Apple Books audiobook level. |
+| -18 LUFS | Gentle, close to the Audible/ACX range. |
+| -23 LUFS | Broadcast EBU R128. Usually too quiet to swim to. |
+
+**One gain per book, not per chapter.** The whole export is measured once and
+every chapter is moved by that same amount. Normalising each chapter on its own
+would drag a whispered chapter up and push a loud one down, flattening the
+contrast the narrator intended and making it sound as though someone nudged the
+volume knob between tracks. So a loud chapter still lands above the target and a
+quiet one below it - it is the *book* that hits the target, which is what makes
+two different books match.
+
+Peaks that the boost would push past -1.5 dBTP are caught by a limiter. That
+headroom is deliberate: MP3 encoding overshoots the decoded waveform, so
+normalising right up to 0 dB reintroduces clipping after encoding.
+
+Turn the switch off to keep each book at the level its publisher mastered it at.
 
 ## Books without chapter marks
 

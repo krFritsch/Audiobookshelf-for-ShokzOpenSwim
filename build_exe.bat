@@ -14,6 +14,8 @@ pyinstaller --noconfirm --clean ^
     --name AudiobookshelfShokz ^
     --onefile ^
     --windowed ^
+    --icon assets\icon.ico ^
+    --add-data "assets;assets" ^
     --collect-all customtkinter ^
     --hidden-import requests ^
     --hidden-import darkdetect ^

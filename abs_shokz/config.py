@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -55,6 +56,19 @@ def tools_dir() -> Path:
     return path
 
 
+def resource_path(*parts: str) -> Path:
+    """Locate a bundled file, both from source and inside a frozen build.
+
+    PyInstaller unpacks --add-data files into a temporary folder named by
+    sys._MEIPASS, which is not the folder holding the executable.
+    """
+    if getattr(sys, "frozen", False):
+        base = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+    else:
+        base = Path(__file__).resolve().parent.parent
+    return base.joinpath(*parts)
+
+
 def default_output_dir() -> str:
     return str(Path.home() / "Music" / "Shokz")
 
@@ -90,6 +104,9 @@ class Config:
     appearance: str = "System"
     output_dir: str = ""
     hours: float = 2.0
+    # Bring every book to the same perceived loudness (EBU R128, in LUFS).
+    normalize_loudness: bool = True
+    loudness_target: float = -16.0
     bitrate: int = 64
     mono: bool = True
     trim_current_chapter: bool = False
