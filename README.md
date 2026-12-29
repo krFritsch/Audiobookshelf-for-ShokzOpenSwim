@@ -137,6 +137,33 @@ The web version does the downloading and converting on your NAS and lets a
 phone write the finished chapters straight onto the player - plug the Shokz
 into the phone with a USB-C adapter on the way to the pool.
 
+### From the TrueNAS Apps UI
+
+The published image means no shell is needed. In **Datasets**, add a dataset
+for the data (say `apps/shokz-sync`) and set its owner to the `apps` user.
+Then **Apps → Discover Apps → Custom App → Install via YAML** and paste:
+
+```yaml
+services:
+  shokz-sync:
+    image: ghcr.io/krfritsch/audiobookshelf-for-shokzopenswim:latest
+    restart: unless-stopped
+    user: "568:568"          # the TrueNAS apps user, which owns the dataset
+    ports:
+      - "8777:8000"
+    volumes:
+      - /mnt/YOURPOOL/apps/shokz-sync:/data
+    environment:
+      ABS_URL: "https://audiobookshelf.example.com"
+      ABS_API_KEY: "paste-an-api-key"
+      APP_PASSWORD: "something-long"
+```
+
+The image is tested on every build under both uid 1000 and uid 568, against a
+volume owned by that user.
+
+### Or from a shell
+
 ```bash
 git clone https://github.com/krFritsch/Audiobookshelf-for-ShokzOpenSwim
 cd Audiobookshelf-for-ShokzOpenSwim
