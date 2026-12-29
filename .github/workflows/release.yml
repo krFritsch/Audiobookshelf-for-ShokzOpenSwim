@@ -48,6 +48,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+          # The web extras are not bundled into the executable; they are here
+          # so the web tests run rather than silently skip.
+          pip install -r requirements-web.txt httpx
           pip install pyinstaller
 
       - name: Run the test suite

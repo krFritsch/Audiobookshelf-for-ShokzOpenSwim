@@ -16,6 +16,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from abs_shokz.ffmpeg_tools import find_ffmpeg  # noqa: E402
 
+try:  # the web extras are not installed for a desktop-only build
+    from fastapi.testclient import TestClient
+    WEB_DEPS = True
+except Exception:  # noqa: BLE001
+    WEB_DEPS = False
+
 _found = find_ffmpeg()
 FFMPEG = _found[0] if _found else None
 API_KEY = "test-api-key"
@@ -67,6 +73,7 @@ class FakeAbs(BaseHTTPRequestHandler):
 
 
 @unittest.skipIf(FFMPEG is None, "ffmpeg not installed")
+@unittest.skipIf(not WEB_DEPS, "web extras (fastapi, httpx) not installed")
 class TestWebApp(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -84,7 +91,6 @@ class TestWebApp(unittest.TestCase):
         os.environ["ABS_SHOKZ_DATA"] = cls.tmp.name
         os.environ["ABS_URL"] = cls.url
         os.environ["ABS_API_KEY"] = API_KEY
-        from fastapi.testclient import TestClient
         from webapp import server
         cls.server = server
         cls.client = TestClient(server.app)
