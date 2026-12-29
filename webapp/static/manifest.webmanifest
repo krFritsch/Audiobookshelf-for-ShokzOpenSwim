@@ -1,0 +1,9 @@
+{
+  "name": "Shokz Sync",
+  "short_name": "Shokz Sync",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#0E2030",
+  "theme_color": "#0E3450",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

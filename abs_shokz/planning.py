@@ -70,6 +70,10 @@ class Plan:
     start_chapter_index: int = 0
     total_chapters: int = 0
     current_time: float = 0.0
+    # Where the start came from: the server's progress, or the user's choice.
+    start_is_manual: bool = False
+    # Every chapter of the book, so a picker can offer them all.
+    all_chapters: List[Chapter] = field(default_factory=list)
 
     @property
     def duration(self) -> float:
@@ -249,8 +253,16 @@ def build_plan(
     progress: Optional[dict],
     target_seconds: float,
     trim_current_chapter: bool = False,
+    start_chapter: Optional[int] = None,
 ) -> Plan:
-    """Pick the current chapter and enough following chapters to fill the target."""
+    """Pick a starting chapter and enough following ones to fill the target.
+
+    `start_chapter` is a 0-based index that overrides the listening position
+    held on the server. Audiobookshelf's progress is only a default: you may
+    have re-listened, or want to skip ahead, and the server cannot know that.
+    Out-of-range values are clamped rather than rejected, so a stale index
+    from a client cannot fail the whole export.
+    """
     media = item.get("media") or {}
     metadata = media.get("metadata") or {}
     files = audio_files_from_item(item)
@@ -267,14 +279,19 @@ def build_plan(
 
     current_time = current_time_from_item(item, progress)
     plan.current_time = current_time
-    start_index = chapter_index_at(chapters, current_time)
+    plan.all_chapters = chapters
+    if start_chapter is None:
+        start_index = chapter_index_at(chapters, current_time)
+    else:
+        start_index = max(0, min(int(start_chapter), len(chapters) - 1))
+        plan.start_is_manual = True
     plan.start_chapter_index = start_index
 
     collected = 0.0
     number = 1
     for chapter in chapters[start_index:]:
         start_at = None
-        if trim_current_chapter and chapter.index == start_index:
+        if trim_current_chapter and not plan.start_is_manual and chapter.index == start_index:
             start_at = min(max(current_time, chapter.start), chapter.end)
         segments = segments_for(chapter, files, start_at)
         if not segments:

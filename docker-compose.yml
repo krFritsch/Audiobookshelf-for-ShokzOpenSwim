@@ -1,0 +1,22 @@
+services:
+  shokz-sync:
+    build: .
+    # Or use a published image instead of building:
+    # image: ghcr.io/krfritsch/audiobookshelf-for-shokzopenswim:latest
+    container_name: shokz-sync
+    restart: unless-stopped
+    ports:
+      - "8777:8000"
+    volumes:
+      # On TrueNAS point this at a dataset, e.g. /mnt/tank/apps/shokz-sync
+      - ./data:/data
+    environment:
+      # Leave these out to configure the server from the page instead.
+      ABS_URL: "https://audiobookshelf.example.com"
+      ABS_API_KEY: "paste-an-api-key-here"
+      # Strongly recommended if anything but you can reach this port.
+      APP_PASSWORD: ""
+      ABS_HOURS: "2"
+      ABS_BITRATE: "64"
+      ABS_NORMALIZE: "true"
+      ABS_LOUDNESS_TARGET: "-16"

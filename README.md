@@ -21,6 +21,12 @@ Shokz OpenSwim.
 
 <sub>Light theme: [docs/screenshot-light.png](docs/screenshot-light.png)</sub>
 
+## Two ways to run it
+
+* **Windows app** - the original. Plug the player into your PC.
+* **Web app in Docker** - prepare chapters on your server, then write them to
+  the player from your phone. See [Running it on a server](#running-it-on-a-server).
+
 ## Download
 
 Grab **AudiobookshelfShokz.exe** from the
@@ -124,6 +130,59 @@ Two options, selectable with *Sign in with*:
   the order is preserved. Copying a whole folder in Explorer can scramble it.
 * Keep *Sub-folder per book* on if you want to keep several books apart; turn it
   off to write straight into the player's root.
+
+## Running it on a server
+
+The web version does the downloading and converting on your NAS and lets a
+phone write the finished chapters straight onto the player - plug the Shokz
+into the phone with a USB-C adapter on the way to the pool.
+
+```bash
+git clone https://github.com/krFritsch/Audiobookshelf-for-ShokzOpenSwim
+cd Audiobookshelf-for-ShokzOpenSwim
+# edit docker-compose.yml: ABS_URL, ABS_API_KEY, APP_PASSWORD, and the volume
+docker compose up -d
+```
+
+On TrueNAS SCALE, point the volume at a dataset (`/mnt/tank/apps/shokz-sync`)
+and publish port 8000. One volume holds the settings, the download cache and
+the prepared exports, so upgrades keep them.
+
+| Variable | What it does |
+| --- | --- |
+| `ABS_URL` | Your Audiobookshelf address. Omit to configure it in the page instead. |
+| `ABS_API_KEY` | An API key from *Settings → Users → API Keys*. |
+| `APP_PASSWORD` | A shared password for the page. **Set this** unless nothing but you can reach the port. |
+| `ABS_HOURS`, `ABS_BITRATE`, `ABS_NORMALIZE`, `ABS_LOUDNESS_TARGET` | Defaults for the options. |
+
+### Writing to the player from a phone
+
+The page writes files onto the player through the browser's File System Access
+API. Two conditions, and both are worth knowing before you set this up:
+
+* **Chrome on Android.** Firefox and iOS Safari do not implement the API.
+* **A secure context** - `https://`, or `http://localhost`. A plain
+  `http://192.168.x.x` address will *not* work, and the button will be
+  disabled. Reaching the server through Tailscale (which issues real
+  certificates) solves this and remote access at the same time.
+
+When those are not met the page falls back to **Download as ZIP**; extract it
+onto the player with a file manager. That path works in any browser, but the
+order the files land in is then up to the extractor, and the OpenSwim plays in
+the order files were written rather than by name.
+
+Writing goes one file at a time, in order, which is what keeps the chapter
+sequence right.
+
+> **Keep it off the open internet.** The server holds an Audiobookshelf API
+> key. Put it behind a VPN, and set `APP_PASSWORD`.
+
+## Choosing where to start
+
+The start point comes from your Audiobookshelf progress by default. Tap
+**Start at** to pick any chapter instead - useful when you want to re-listen,
+or to skip ahead. Your choice overrides the position held on the server; it
+does not change anything stored there.
 
 ## Loudness matching
 

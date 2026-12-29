@@ -1,0 +1,10 @@
+.git
+.github
+docs
+tests
+dist
+build
+*.spec
+__pycache__
+*.pyc
+data
