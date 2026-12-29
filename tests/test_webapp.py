@@ -194,3 +194,41 @@ class TestWebApp(unittest.TestCase):
 
     def test_without_a_password_the_api_is_open(self):
         self.assertEqual(self.client.get("/api/status").status_code, 200)
+
+
+class TestDataDir(unittest.TestCase):
+    """The data volume is the first thing a container gets wrong."""
+
+    def test_an_unwritable_mount_says_what_to_do(self):
+        if os.getuid() == 0:
+            self.skipTest("root can write anywhere, so the probe cannot fail")
+        from webapp import settings as web_settings
+        with tempfile.TemporaryDirectory() as tmp:
+            locked = Path(tmp) / "data"
+            locked.mkdir()
+            os.chmod(locked, 0o500)
+            old = os.environ.get("ABS_SHOKZ_DATA")
+            os.environ["ABS_SHOKZ_DATA"] = str(locked)
+            try:
+                with self.assertRaises(RuntimeError) as caught:
+                    web_settings.data_dir()
+                self.assertIn("chown", str(caught.exception))
+            finally:
+                os.chmod(locked, 0o700)
+                if old is None:
+                    os.environ.pop("ABS_SHOKZ_DATA", None)
+                else:
+                    os.environ["ABS_SHOKZ_DATA"] = old
+
+    def test_a_writable_mount_is_used(self):
+        from webapp import settings as web_settings
+        with tempfile.TemporaryDirectory() as tmp:
+            old = os.environ.get("ABS_SHOKZ_DATA")
+            os.environ["ABS_SHOKZ_DATA"] = tmp
+            try:
+                self.assertEqual(web_settings.data_dir(), Path(tmp))
+            finally:
+                if old is None:
+                    os.environ.pop("ABS_SHOKZ_DATA", None)
+                else:
+                    os.environ["ABS_SHOKZ_DATA"] = old

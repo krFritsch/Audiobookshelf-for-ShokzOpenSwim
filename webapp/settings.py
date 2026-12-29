@@ -9,12 +9,27 @@ from pathlib import Path
 
 
 def data_dir() -> Path:
-    path = Path(os.environ.get("ABS_SHOKZ_DATA", "/data"))
+    """Where settings, the cache and finished exports live.
+
+    A bind mount owned by root while the container runs as another user is the
+    classic first-run failure, and it would otherwise surface much later as a
+    confusing write error. Probe it once and say what to do instead.
+    """
+    configured = os.environ.get("ABS_SHOKZ_DATA", "/data")
+    path = Path(configured)
     try:
         path.mkdir(parents=True, exist_ok=True)
     except OSError:
+        # Nothing mounted (a plain checkout, say): keep it in the home folder.
         path = Path.home() / ".abs-shokz"
         path.mkdir(parents=True, exist_ok=True)
+        return path
+    if not os.access(path, os.W_OK | os.X_OK):
+        raise RuntimeError(
+            f"{path} is not writable by uid {os.getuid()}. "
+            "Give the mounted directory to that user, for example "
+            f"`chown -R {os.getuid()}:{os.getgid()} <your data directory>`."
+        )
     return path
 
 

@@ -148,6 +148,10 @@ On TrueNAS SCALE, point the volume at a dataset (`/mnt/tank/apps/shokz-sync`)
 and publish port 8000. One volume holds the settings, the download cache and
 the prepared exports, so upgrades keep them.
 
+The container runs as UID 1000, so give it the dataset:
+`chown -R 1000:1000 /mnt/tank/apps/shokz-sync`. If you forget, the app says so
+on start-up rather than failing later with a write error.
+
 | Variable | What it does |
 | --- | --- |
 | `ABS_URL` | Your Audiobookshelf address. Omit to configure it in the page instead. |
