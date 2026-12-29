@@ -54,6 +54,21 @@ jobs:
           docker exec shokz sh -c 'touch /data/probe && echo "data volume writable"'
           docker rm -f shokz
 
+          # TrueNAS runs apps as uid 568 by default, so the image must work
+          # under an arbitrary uid with a volume owned by it - not only under
+          # the uid baked in at build time.
+          mkdir -p /tmp/shokz-568
+          sudo chown -R 568:568 /tmp/shokz-568
+          docker run -d --name shokz568 --user 568:568 -p 8001:8000 -v /tmp/shokz-568:/data shokz-sync:test
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8001/healthz > /tmp/h568.json; then break; fi
+            sleep 2
+          done
+          echo "as uid 568 -> $(cat /tmp/h568.json)"
+          grep -q '"ffmpeg":true' /tmp/h568.json || { echo "fails as uid 568"; docker logs shokz568; exit 1; }
+          docker exec shokz568 sh -c 'touch /data/probe568 && echo "uid 568 can write the volume"'
+          docker rm -f shokz568
+
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
